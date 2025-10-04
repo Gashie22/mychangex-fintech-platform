@@ -322,7 +322,37 @@ export const sendOTP = async (phoneNumber, isSignup = false) => {
     };
   }
 };
+// Add this function to your lib/supabase.js file
 
+// Debug function to check user data
+export const debugUserCheck = async (phoneNumber) => {
+  try {
+    const formattedPhone = formatZimbabwePhone(phoneNumber);
+    console.log('=== 🔍 DEBUG USER CHECK ===');
+    console.log('Looking for phone:', formattedPhone);
+    
+    // Check via RPC
+    const { data: rpcData, error: rpcError } = await supabase
+      .rpc('check_user_exists', { phone_number: formattedPhone });
+    console.log('📞 RPC Result:', rpcData, 'RPC Error:', rpcError);
+    
+    // Check direct table query
+    const { data: directData, error: directError } = await supabase
+      .from('users')
+      .select('*')
+      .eq('phone', formattedPhone)
+      .single();
+    console.log('🗃️ Direct Query Result:', directData, 'Direct Error:', directError);
+    
+    return {
+      rpc: { data: rpcData, error: rpcError },
+      direct: { data: directData, error: directError }
+    };
+  } catch (error) {
+    console.error('💥 Debug error:', error);
+    return { error: error.message };
+  }
+};
 // Send OTP specifically for password reset - FIXED VERSION
 export const sendPasswordResetOTP = async (phoneNumber) => {
   try {
