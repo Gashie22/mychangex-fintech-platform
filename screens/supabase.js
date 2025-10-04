@@ -88,7 +88,7 @@ export const checkUserExists = async (phoneNumber) => {
     // Fallback: Check directly in users table
     const { data, error } = await supabase
       .from('users')
-      .select('id, phone, name, pin_hash')
+      .select('id, phone, name, pin_hash, balance, created_at')
       .eq('phone', formattedPhone)
       .single();
 
@@ -109,6 +109,164 @@ export const checkUserExists = async (phoneNumber) => {
       success: false, 
       exists: false, 
       error: error.message 
+    };
+  }
+};
+
+// Verify user's PIN - FIXED VERSION
+export const verifyUserPIN = async (phoneNumber, pin) => {
+  try {
+    const formattedPhone = formatZimbabwePhone(phoneNumber);
+    
+    console.log('Verifying PIN for phone:', formattedPhone);
+    
+    // Get user data using the same method as checkUserExists
+    const userCheck = await checkUserExists(formattedPhone);
+    
+    if (!userCheck.success || !userCheck.exists) {
+      return { 
+        success: false, 
+        error: 'User not found',
+        verified: false 
+      };
+    }
+
+    // Simple comparison (replace with proper hashing comparison)
+    const pinHash = hashPIN(pin);
+    const isVerified = userCheck.data.pin_hash === pinHash;
+    
+    console.log('PIN verification result:', {
+      inputPIN: pin,
+      storedHash: userCheck.data.pin_hash,
+      computedHash: pinHash,
+      verified: isVerified
+    });
+    
+    return { 
+      success: true, 
+      verified: isVerified,
+      userData: userCheck.data
+    };
+  } catch (error) {
+    console.error('Verify user PIN error:', error);
+    return { 
+      success: false, 
+      error: error.message,
+      verified: false 
+    };
+  }
+};
+
+// Login function that works with your existing setup
+export const login = async (phoneNumber, pin) => {
+  try {
+    const formattedPhone = formatZimbabwePhone(phoneNumber);
+    
+    console.log('Attempting login for:', formattedPhone);
+    
+    // First check if user exists in our custom users table
+    const userCheck = await checkUserExists(formattedPhone);
+    
+    if (!userCheck.success) {
+      return { 
+        success: false, 
+        error: 'Failed to check user existence. Please try again.' 
+      };
+    }
+    
+    if (!userCheck.exists) {
+      return { 
+        success: false, 
+        error: 'No account found with this phone number. Please sign up first.' 
+      };
+    }
+
+    // Verify PIN using the fixed function
+    const pinVerified = await verifyUserPIN(phoneNumber, pin);
+    
+    if (!pinVerified.success) {
+      return { 
+        success: false, 
+        error: pinVerified.error || 'Failed to verify PIN. Please try again.' 
+      };
+    }
+    
+    if (!pinVerified.verified) {
+      return { 
+        success: false, 
+        error: 'Incorrect PIN. Please try again.' 
+      };
+    }
+
+    // If PIN is correct, send OTP for authentication
+    console.log('PIN verified, sending OTP for login...');
+    const otpResult = await sendOTP(formattedPhone, false);
+    
+    if (!otpResult.success) {
+      // If OTP fails but PIN is correct, we can still allow login
+      // or handle it differently based on your requirements
+      console.log('OTP sending failed, but PIN is correct');
+      
+      // For now, we'll return success but indicate OTP wasn't sent
+      return { 
+        success: true, 
+        message: 'PIN verified successfully',
+        userData: pinVerified.userData,
+        otpSent: false
+      };
+    }
+
+    return { 
+      success: true, 
+      message: 'Verification code sent successfully',
+      userData: pinVerified.userData,
+      otpSent: true
+    };
+  } catch (error) {
+    console.error('Login error:', error);
+    return { 
+      success: false, 
+      error: 'An unexpected error occurred. Please try again.' 
+    };
+  }
+};
+
+// Direct login function that doesn't require OTP (for testing or alternative flow)
+export const directLogin = async (phoneNumber, pin) => {
+  try {
+    const formattedPhone = formatZimbabwePhone(phoneNumber);
+    
+    console.log('Attempting direct login for:', formattedPhone);
+    
+    // Verify PIN using the fixed function
+    const pinVerified = await verifyUserPIN(phoneNumber, pin);
+    
+    if (!pinVerified.success) {
+      return { 
+        success: false, 
+        error: pinVerified.error || 'Failed to verify PIN.' 
+      };
+    }
+    
+    if (!pinVerified.verified) {
+      return { 
+        success: false, 
+        error: 'Incorrect PIN.' 
+      };
+    }
+
+    // Create a session manually (you might want to use Supabase Auth here)
+    // For now, we'll return the user data directly
+    return { 
+      success: true, 
+      message: 'Login successful',
+      user: pinVerified.userData
+    };
+  } catch (error) {
+    console.error('Direct login error:', error);
+    return { 
+      success: false, 
+      error: 'Login failed. Please try again.' 
     };
   }
 };
@@ -297,6 +455,136 @@ export const verifyOTP = async (phoneNumber, token, signupData = null) => {
   }
 };
 
+// Complete login after OTP verification
+export const completeLogin = async (phoneNumber, token) => {
+  try {
+    const formattedPhone = formatZimbabwePhone(phoneNumber);
+    
+    console.log('Completing login for:', formattedPhone);
+    
+    // Verify OTP first
+    const otpResult = await verifyOTP(formattedPhone, token, { isSignup: false });
+    
+    if (!otpResult.success) {
+      return otpResult;
+    }
+
+    // Get user data from our custom users table
+    const userCheck = await checkUserExists(formattedPhone);
+    
+    if (!userCheck.exists) {
+      return { 
+        success: false, 
+        error: 'User profile not found. Please contact support.' 
+      };
+    }
+
+    return { 
+      success: true, 
+      user: userCheck.data,
+      session: otpResult.data
+    };
+  } catch (error) {
+    console.error('Complete login error:', error);
+    return { 
+      success: false, 
+      error: 'Login failed. Please try again.' 
+    };
+  }
+};
+
+// Create new user account
+export const createUser = async (phoneNumber, fullName, pin) => {
+  try {
+    const formattedPhone = formatZimbabwePhone(phoneNumber);
+    
+    console.log('Creating user:', { phone: formattedPhone, name: fullName });
+    
+    // First check if user already exists
+    const userCheck = await checkUserExists(formattedPhone);
+    
+    if (userCheck.exists) {
+      return { 
+        success: false, 
+        error: 'USER_ALREADY_EXISTS',
+        message: 'This phone number is already registered. Please login instead.' 
+      };
+    }
+
+    // Send OTP for signup verification
+    const otpResult = await sendOTP(formattedPhone, true);
+    
+    if (!otpResult.success) {
+      return otpResult;
+    }
+
+    return { 
+      success: true, 
+      message: 'Verification code sent successfully',
+      signupData: {
+        phoneNumber: formattedPhone,
+        fullName: fullName,
+        pin: pin
+      }
+    };
+  } catch (error) {
+    console.error('Create user error:', error);
+    return { 
+      success: false, 
+      error: 'Failed to create account. Please try again.' 
+    };
+  }
+};
+
+// Complete user signup after OTP verification
+export const completeSignup = async (phoneNumber, token, signupData) => {
+  try {
+    const formattedPhone = formatZimbabwePhone(phoneNumber);
+    
+    console.log('Completing signup for:', formattedPhone);
+    
+    // Verify OTP first
+    const otpResult = await verifyOTP(formattedPhone, token, { 
+      isSignup: true,
+      fullName: signupData.fullName,
+      pin: signupData.pin
+    });
+    
+    if (!otpResult.success) {
+      return otpResult;
+    }
+
+    // Update user profile with name and PIN
+    const updateResult = await updateUserProfile(
+      otpResult.data.user.id, 
+      signupData.fullName, 
+      hashPIN(signupData.pin)
+    );
+
+    if (!updateResult.success) {
+      return { 
+        success: false, 
+        error: 'Failed to create user profile. Please try again.' 
+      };
+    }
+
+    // Get the complete user data
+    const userCheck = await checkUserExists(formattedPhone);
+    
+    return { 
+      success: true, 
+      user: userCheck.data,
+      session: otpResult.data
+    };
+  } catch (error) {
+    console.error('Complete signup error:', error);
+    return { 
+      success: false, 
+      error: 'Signup failed. Please try again.' 
+    };
+  }
+};
+
 // Update user's password
 export const updatePassword = async (newPassword) => {
   try {
@@ -316,10 +604,12 @@ export const updatePassword = async (newPassword) => {
 };
 
 // Update user PIN in the database
-export const updateUserPIN = async (userId, newPIN) => {
+export const updateUserPIN = async (phoneNumber, newPIN) => {
   try {
+    const formattedPhone = formatZimbabwePhone(phoneNumber);
     const pinHash = hashPIN(newPIN);
-    console.log('Updating PIN for user:', userId);
+    
+    console.log('Updating PIN for phone:', formattedPhone);
     
     const { data, error } = await supabase
       .from('users')
@@ -327,7 +617,7 @@ export const updateUserPIN = async (userId, newPIN) => {
         pin_hash: pinHash, 
         updated_at: new Date().toISOString() 
       })
-      .eq('id', userId);
+      .eq('phone', formattedPhone);
 
     if (error) throw error;
     
@@ -408,6 +698,26 @@ export const getUserProfile = async (userId) => {
   }
 };
 
+// Get user profile by phone number
+export const getUserProfileByPhone = async (phoneNumber) => {
+  try {
+    const formattedPhone = formatZimbabwePhone(phoneNumber);
+    
+    const { data, error } = await supabase
+      .from('users')
+      .select('*')
+      .eq('phone', formattedPhone)
+      .single();
+
+    if (error) throw error;
+    
+    return { success: true, data };
+  } catch (error) {
+    console.error('Get user profile by phone error:', error);
+    return { success: false, error: error.message };
+  }
+};
+
 // Sign out user
 export const signOut = async () => {
   try {
@@ -418,27 +728,6 @@ export const signOut = async () => {
     return { success: true };
   } catch (error) {
     console.error('Sign out error:', error);
-    return { success: false, error: error.message };
-  }
-};
-
-// Verify user's PIN
-export const verifyUserPIN = async (userId, pin) => {
-  try {
-    const { data, error } = await supabase
-      .from('users')
-      .select('pin_hash')
-      .eq('id', userId)
-      .single();
-
-    if (error) throw error;
-    
-    // Simple comparison (replace with proper hashing comparison)
-    const isVerified = data.pin_hash === hashPIN(pin);
-    
-    return { success: true, verified: isVerified };
-  } catch (error) {
-    console.error('Verify user PIN error:', error);
     return { success: false, error: error.message };
   }
 };
@@ -469,4 +758,61 @@ export const getSession = async () => {
     console.error('Get session error:', error);
     return { success: false, error: error.message };
   }
+};
+
+// Reset user PIN (forgot PIN flow)
+export const resetUserPIN = async (phoneNumber, newPIN) => {
+  try {
+    const formattedPhone = formatZimbabwePhone(phoneNumber);
+    
+    console.log('Resetting PIN for:', formattedPhone);
+    
+    // First verify the user exists
+    const userCheck = await checkUserExists(formattedPhone);
+    
+    if (!userCheck.exists) {
+      return { 
+        success: false, 
+        error: 'USER_NOT_FOUND',
+        message: 'No account found with this phone number.' 
+      };
+    }
+
+    // Update the PIN
+    const updateResult = await updateUserPIN(formattedPhone, newPIN);
+    
+    if (!updateResult.success) {
+      return updateResult;
+    }
+
+    return { 
+      success: true, 
+      message: 'PIN reset successfully' 
+    };
+  } catch (error) {
+    console.error('Reset user PIN error:', error);
+    return { 
+      success: false, 
+      error: 'Failed to reset PIN. Please try again.' 
+    };
+  }
+};
+
+// Validate phone number format
+export const validatePhoneNumber = (phoneNumber) => {
+  const cleaned = phoneNumber.replace(/\D/g, '');
+  
+  if (cleaned.length === 9 && cleaned.startsWith('7')) {
+    return true;
+  }
+  
+  if (cleaned.length === 10 && cleaned.startsWith('07')) {
+    return true;
+  }
+  
+  if (cleaned.length === 12 && cleaned.startsWith('2637')) {
+    return true;
+  }
+  
+  return false;
 };
