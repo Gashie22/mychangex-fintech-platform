@@ -1,10 +1,10 @@
-import React, { useLayoutEffect, useState } from 'react';
-import { 
-  View, 
-  Text, 
-  TextInput, 
-  TouchableOpacity, 
-  StyleSheet, 
+import React, { useLayoutEffect, useState } from "react";
+import {
+  View,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  StyleSheet,
   Dimensions,
   Image,
   KeyboardAvoidingView,
@@ -13,393 +13,248 @@ import {
   StatusBar,
   Alert,
   ActivityIndicator,
-  SafeAreaView
-} from 'react-native';
-import { useNavigation } from '@react-navigation/native';
-import { LinearGradient } from 'expo-linear-gradient';
-import { MaterialIcons, FontAwesome } from '@expo/vector-icons';
-import { 
-  loginWithPIN, 
+  SafeAreaView,
+} from "react-native";
+import { useNavigation } from "@react-navigation/native";
+import { LinearGradient } from "expo-linear-gradient";
+import { MaterialIcons, FontAwesome } from "@expo/vector-icons";
+import {
+  loginWithPIN,
   testSupabaseConnection,
   formatZimbabwePhone,
   validatePIN,
-  storeUserSession 
-} from './supabase';
+  storeUserSession,
+} from "./supabase";
 
-const { width, height } = Dimensions.get('window');
+const { width, height } = Dimensions.get("window");
+const PRIMARY_BLUE = "#0136c0";
+const WHITE = "#ffffff";
+const LIGHT_TEXT = "#666666";
+const DARK_TEXT = "#1A1A1A";
+const CARD_BORDER = "#eaeaea";
+const SUCCESS_GREEN = "#00C853";
+const ERROR_RED = "#FF5252";
+const BACKGROUND_COLOR = "#f8f9fa";
 
 const LoginScreen = () => {
   const navigation = useNavigation();
-  const [phoneNumber, setPhoneNumber] = useState('');
-  const [pin, setPin] = useState('');
+  const [phoneNumber, setPhoneNumber] = useState("");
+  const [pin, setPin] = useState("");
   const [showPin, setShowPin] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [isSuccess, setIsSuccess] = useState(false); // Added for feedback
   const [dbConnected, setDbConnected] = useState(false);
+  const [isConnecting, setIsConnecting] = useState(true);
 
   useLayoutEffect(() => {
-    navigation.setOptions({
-      headerShown: false,
-    });
-    
-    // Test database connection on component mount
+    navigation.setOptions({ headerShown: false });
     testDatabaseConnection();
   }, [navigation]);
 
   const testDatabaseConnection = async () => {
     try {
+      setIsConnecting(true);
       const connected = await testSupabaseConnection();
       setDbConnected(connected);
     } catch (error) {
-      console.error('Database connection test failed:', error);
       setDbConnected(false);
+    } finally {
+      setIsConnecting(false);
     }
-  };
-
-  const validatePhoneInput = (phone) => {
-    const cleaned = phone.replace(/\D/g, '');
-    return cleaned.length >= 9 && cleaned.length <= 12;
   };
 
   const handleLogin = async () => {
-    // Prevent multiple login attempts
-    if (loading) return;
+    if (loading || isSuccess) return;
 
-    // Validation
-    if (!phoneNumber) {
-      Alert.alert('Error', 'Please enter your phone number');
-      return;
-    }
-
-    if (!validatePhoneInput(phoneNumber)) {
-      Alert.alert('Invalid Phone Number', 'Please enter a valid Zimbabwean phone number (9-12 digits)');
+    if (!phoneNumber || phoneNumber.length < 9) {
+      Alert.alert("Error", "Please enter a valid phone number");
       return;
     }
 
     if (!validatePIN(pin)) {
-      Alert.alert('Invalid PIN', 'Please enter a valid 4-digit PIN');
+      Alert.alert("Invalid PIN", "Please enter a 4-digit PIN");
       return;
     }
 
     setLoading(true);
 
     try {
-      const cleanedPhoneNumber = phoneNumber.replace(/\D/g, '');
+      const cleanedPhoneNumber = phoneNumber.replace(/\D/g, "");
       const formattedPhone = formatZimbabwePhone(cleanedPhoneNumber);
-
-      // Test database connection first with timeout
-      const connectionTimeout = setTimeout(() => {
-        Alert.alert('Connection Timeout', 'Unable to connect to server. Please check your internet connection.');
-        setLoading(false);
-      }, 10000);
-
-      try {
-        const connected = await testSupabaseConnection();
-        clearTimeout(connectionTimeout);
-        
-        if (!connected) {
-          Alert.alert('Connection Error', 'Cannot connect to server. Please try again.');
-          setLoading(false);
-          return;
-        }
-        setDbConnected(true);
-      } catch (connectionError) {
-        clearTimeout(connectionTimeout);
-        throw new Error('Database connection failed');
-      }
 
       // PIN-based login
       const loginResult = await loginWithPIN(formattedPhone, pin);
-      
+
       if (!loginResult.success) {
-        if (loginResult.error === 'USER_NOT_FOUND') {
-          Alert.alert(
-            'Account Not Found', 
-            'No account found with this phone number. Please sign up first.',
-            [
-              { 
-                text: 'Sign Up', 
-                onPress: () => navigation.navigate('Signup', { phoneNumber: formattedPhone }) 
-              },
-              { text: 'OK', style: 'cancel' }
-            ]
-          );
-        } else if (loginResult.error === 'INVALID_PIN') {
-          Alert.alert(
-            'Incorrect PIN', 
-            'The PIN you entered is incorrect. Please try again.',
-            [{ text: 'OK' }]
-          );
-        } else if (loginResult.error === 'ACCOUNT_LOCKED') {
-          Alert.alert(
-            'Account Locked',
-            'Your account has been locked due to multiple failed attempts. Please contact support.',
-            [{ text: 'OK' }]
-          );
-        } else {
-          Alert.alert(
-            "Login Failed",
-            loginResult.error || "Unable to login. Please try again."
-          );
-        }
+        setLoading(false);
+        handleLoginError(loginResult, formattedPhone);
         return;
       }
 
-      // Store user session
+      // Success - Store session
       await storeUserSession(loginResult.user);
 
-      // Success - navigate to home screen
-      navigation.reset({
-        index: 0,
-        routes: [{ name: 'Home' }],
-      });
+      // TRIGGER SUCCESS UI
+      setIsSuccess(true);
+      console.log("✅ Login successful. App.js will now redirect to Home.");
 
+      // NOTE: We do NOT call navigation.navigate('Home') here.
+      // App.js sees the new session via supabase.auth.onAuthStateChange
+      // and automatically swaps the Login stack for the Home stack.
     } catch (error) {
-      console.error("Login error:", error);
-      
-      if (error.message === 'Network request failed') {
-        Alert.alert(
-          'Network Error',
-          'Unable to connect to the server. Please check your internet connection and try again.',
-          [
-            { text: 'Retry', onPress: () => handleLogin() },
-            { text: 'Cancel', style: 'cancel' }
-          ]
-        );
-      } else if (error.message === 'Database connection failed') {
-        Alert.alert(
-          'Server Unavailable',
-          'The server is currently unavailable. Please try again later.',
-          [{ text: 'OK' }]
-        );
-      } else {
-        Alert.alert(
-          "Login Error",
-          "An unexpected error occurred. Please try again."
-        );
-      }
-    } finally {
       setLoading(false);
+      Alert.alert(
+        "Login Error",
+        "An unexpected error occurred. Please try again.",
+      );
     }
   };
 
-  const handleSignup = () => {
-    navigation.navigate('Signup', { phoneNumber });
-  };
-
-  const handleForgotPin = () => {
-    Alert.alert(
-      'Forgot PIN',
-      'To reset your PIN, please contact customer support.',
-      [
+  const handleLoginError = (result, phone) => {
+    if (result.error === "USER_NOT_FOUND") {
+      Alert.alert("Account Not Found", "Would you like to create an account?", [
         {
-          text: 'OK',
-          onPress: () => console.log('Forgot PIN assistance')
-        }
-      ]
-    );
-  };
-
-  const handlePinChange = (text) => {
-    const digitsOnly = text.replace(/[^0-9]/g, "");
-    if (digitsOnly.length <= 4) {
-      setPin(digitsOnly);
-    }
-  };
-
-  const formatPhoneDisplay = (text) => {
-    const cleaned = text.replace(/\D/g, '');
-    if (cleaned.length <= 3) {
-      return cleaned;
-    } else if (cleaned.length <= 6) {
-      return `${cleaned.slice(0, 3)} ${cleaned.slice(3)}`;
+          text: "Sign Up",
+          onPress: () => navigation.navigate("Signup", { phoneNumber: phone }),
+        },
+        { text: "Cancel", style: "cancel" },
+      ]);
     } else {
-      return `${cleaned.slice(0, 3)} ${cleaned.slice(3, 6)} ${cleaned.slice(6, 10)}`;
+      Alert.alert("Login Failed", result.error || "Incorrect credentials");
     }
   };
 
+  // Helper functions for formatting
   const handlePhoneChange = (text) => {
-    if (text.length < phoneNumber.length) {
-      setPhoneNumber(text);
-      return;
+    const cleaned = text.replace(/\D/g, "");
+    let formatted = cleaned;
+    if (cleaned.length > 3 && cleaned.length <= 6) {
+      formatted = `${cleaned.slice(0, 3)} ${cleaned.slice(3)}`;
+    } else if (cleaned.length > 6) {
+      formatted = `${cleaned.slice(0, 3)} ${cleaned.slice(3, 6)} ${cleaned.slice(6, 10)}`;
     }
-    const cleaned = text.replace(/\D/g, '');
-    const formatted = formatPhoneDisplay(cleaned);
     setPhoneNumber(formatted);
-  };
-
-  const handleKeyPress = (e) => {
-    if (e.nativeEvent.key === 'Enter' || e.nativeEvent.key === 'done') {
-      handleLogin();
-    }
   };
 
   return (
     <SafeAreaView style={styles.safeArea}>
       <LinearGradient
-        colors={['#0136c0', '#0136c0']}
+        colors={[BACKGROUND_COLOR, WHITE]}
         style={styles.background}
-        start={{ x: 0.5, y: 0 }}
-        end={{ x: 0.5, y: 1 }}
       >
-        <StatusBar barStyle="light-content" translucent backgroundColor="transparent" />
+        <StatusBar barStyle="dark-content" />
         <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+          behavior={Platform.OS === "ios" ? "padding" : "height"}
           style={styles.container}
-          keyboardVerticalOffset={Platform.OS === 'ios' ? 0 : 20}
         >
-          <ScrollView 
+          <ScrollView
             contentContainerStyle={styles.scrollContainer}
             keyboardShouldPersistTaps="handled"
-            showsVerticalScrollIndicator={false}
-            bounces={false}
           >
-            {/* Centered Content */}
             <View style={styles.contentContainer}>
-              {/* Logo Section */}
               <View style={styles.logoContainer}>
-                <Image 
-                  source={require('../assets/logo.png')}
-                  style={styles.logo}
-                  resizeMode="contain"
-                />
-                <Text style={styles.welcomeText}>Welcome Back</Text>
-                <Text style={styles.subText}>Sign in to continue</Text>
-                
-                {/* Database Status */}
-                <View style={[styles.dbStatus, dbConnected ? styles.dbConnected : styles.dbDisconnected]}>
-                  <Text style={styles.dbStatusText}>
-                    {dbConnected ? '✓ CONNECTED' : '⚠ CONNECTING...'}
-                  </Text>
+                <View style={styles.logoBorderContainer}>
+                  <Image
+                    source={require("../assets/logo.png")}
+                    style={styles.logo}
+                    resizeMode="contain"
+                  />
                 </View>
+                <Text style={styles.welcomeText}>Welcome Back</Text>
+                {!isConnecting && (
+                  <Text
+                    style={[
+                      styles.statusText,
+                      dbConnected
+                        ? styles.connectedText
+                        : styles.disconnectedText,
+                    ]}
+                  >
+                    {dbConnected ? "✓ SYSTEM READY" : "● CONNECTING..."}
+                  </Text>
+                )}
               </View>
 
-              {/* Form Section */}
               <View style={styles.formContainer}>
                 <View style={styles.inputContainer}>
-                  <MaterialIcons 
-                    name="phone" 
+                  <MaterialIcons
+                    name="phone"
                     size={20}
-                    color="rgba(255,255,255,0.8)" 
-                    style={styles.inputIcon} 
+                    color={PRIMARY_BLUE}
+                    style={styles.inputIcon}
                   />
                   <TextInput
                     style={styles.input}
-                    placeholder="Phone Number (e.g., 771234567)"
-                    placeholderTextColor="rgba(255,255,255,0.6)"
+                    placeholder="771 234 567"
                     value={phoneNumber}
                     onChangeText={handlePhoneChange}
-                    onKeyPress={handleKeyPress}
                     keyboardType="phone-pad"
-                    maxLength={12}
-                    returnKeyType="next"
-                    autoComplete="tel"
-                    textContentType="telephoneNumber"
-                    editable={!loading}
+                    editable={!loading && !isSuccess}
                   />
                 </View>
 
-                {/* PIN Input Field */}
                 <View style={styles.inputContainer}>
                   <FontAwesome
                     name="lock"
                     size={20}
-                    color="rgba(255,255,255,0.8)"
+                    color={PRIMARY_BLUE}
                     style={styles.inputIcon}
                   />
                   <TextInput
                     style={styles.input}
                     placeholder="4-digit PIN"
-                    placeholderTextColor="rgba(255,255,255,0.6)"
                     value={pin}
-                    onChangeText={handlePinChange}
-                    onKeyPress={handleKeyPress}
+                    onChangeText={(t) =>
+                      setPin(t.replace(/[^0-9]/g, "").slice(0, 4))
+                    }
                     secureTextEntry={!showPin}
                     keyboardType="numeric"
-                    maxLength={4}
-                    autoComplete="password"
-                    textContentType="password"
-                    returnKeyType="done"
-                    onSubmitEditing={handleLogin}
-                    editable={!loading}
+                    editable={!loading && !isSuccess}
                   />
-                  <TouchableOpacity
-                    onPress={() => setShowPin(!showPin)}
-                    style={styles.visibilityToggle}
-                    hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-                    disabled={loading}
-                  >
+                  <TouchableOpacity onPress={() => setShowPin(!showPin)}>
                     <MaterialIcons
                       name={showPin ? "visibility-off" : "visibility"}
                       size={20}
-                      color="rgba(255,255,255,0.8)"
+                      color={LIGHT_TEXT}
                     />
                   </TouchableOpacity>
                 </View>
 
-                {/* PIN Strength Indicator */}
-                {pin.length > 0 && (
-                  <View style={styles.pinIndicatorContainer}>
-                    <MaterialIcons
-                      name={pin.length === 4 ? "check-circle" : "info"}
-                      size={16}
-                      color={pin.length === 4 ? "#4CAF50" : "rgba(255,255,255,0.6)"}
-                    />
-                    <Text style={styles.pinIndicatorText}>
-                      {pin.length < 4 
-                        ? `${4 - pin.length} digits remaining` 
-                        : "PIN ready"
-                      }
-                    </Text>
-                  </View>
-                )}
-
-                <TouchableOpacity 
-                  style={styles.forgotPassword}
-                  onPress={handleForgotPin}
-                  activeOpacity={0.7}
-                  disabled={loading}
-                >
-                  <Text style={styles.forgotPasswordText}>Forgot your PIN?</Text>
-                </TouchableOpacity>
-
-                <TouchableOpacity 
-                  style={[styles.loginButton, loading && styles.disabledButton]}
+                <TouchableOpacity
+                  style={[
+                    styles.loginButton,
+                    (loading || !dbConnected) && styles.disabledButton,
+                  ]}
                   onPress={handleLogin}
-                  activeOpacity={0.9}
-                  disabled={loading || !dbConnected}
+                  disabled={loading || !dbConnected || isSuccess}
                 >
-                  <LinearGradient
-                    colors={['#fff', '#f8f9fa']}
-                    style={styles.buttonGradient}
-                    start={{ x: 0, y: 0 }}
-                    end={{ x: 1, y: 0 }}
+                  <View
+                    style={[
+                      styles.buttonBackground,
+                      isSuccess && { backgroundColor: SUCCESS_GREEN },
+                    ]}
                   >
                     {loading ? (
-                      <ActivityIndicator size="small" color="#0136c0" />
+                      <ActivityIndicator size="small" color={WHITE} />
+                    ) : isSuccess ? (
+                      <Ionicons
+                        name="checkmark-circle"
+                        size={24}
+                        color={WHITE}
+                      />
                     ) : (
-                      <Text style={styles.buttonText}>
-                        {dbConnected ? 'Login with PIN' : 'Connecting...'}
-                      </Text>
+                      <Text style={styles.buttonText}>Login to Account</Text>
                     )}
-                  </LinearGradient>
+                  </View>
                 </TouchableOpacity>
 
                 <View style={styles.signupContainer}>
-                  <Text style={styles.signupText}>Don't have an account? </Text>
-                  <TouchableOpacity 
-                    onPress={handleSignup}
-                    activeOpacity={0.7}
-                    disabled={loading}
+                  <Text style={styles.signupText}>New to MyChangeX? </Text>
+                  <TouchableOpacity
+                    onPress={() => navigation.navigate("Signup")}
                   >
-                    <Text style={styles.signupLink}>Sign Up</Text>
+                    <Text style={styles.signupLink}>Create Account</Text>
                   </TouchableOpacity>
-                </View>
-
-                {/* Security Info */}
-                <View style={styles.securityInfoContainer}>
-                  <Text style={styles.securityInfoText}>
-                    🔒 Secure PIN authentication
-                  </Text>
                 </View>
               </View>
             </View>
@@ -411,170 +266,58 @@ const LoginScreen = () => {
 };
 
 const styles = StyleSheet.create({
-  safeArea: {
-    flex: 1,
-    backgroundColor: "#0136c0",
-  },
-  container: {
-    flex: 1,
-  },
-  background: {
-    flex: 1,
-  },
-  scrollContainer: {
-    flexGrow: 1,
-  },
-  contentContainer: {
-    flex: 1,
-    justifyContent: 'center',
-    minHeight: height - (StatusBar.currentHeight || 0),
-    paddingBottom: 40,
-  },
-  logoContainer: {
-    alignItems: 'center',
-    paddingTop: height * 0.05,
-    paddingBottom: height * 0.03,
-  },
-  logo: {
-    width: width * 0.25,
-    height: width * 0.25,
+  safeArea: { flex: 1, backgroundColor: BACKGROUND_COLOR },
+  container: { flex: 1 },
+  background: { flex: 1 },
+  scrollContainer: { flexGrow: 1 },
+  contentContainer: { flex: 1, justifyContent: "center", paddingBottom: 40 },
+  logoContainer: { alignItems: "center", marginBottom: 30 },
+  logoBorderContainer: {
+    width: width * 0.28,
+    height: width * 0.28,
+    borderRadius: 100,
+    backgroundColor: PRIMARY_BLUE,
+    justifyContent: "center",
+    alignItems: "center",
     marginBottom: 16,
   },
-  welcomeText: {
-    fontSize: 24,
-    fontWeight: '700',
-    color: '#ffffff',
-    marginBottom: 6,
-    textAlign: 'center',
-  },
-  subText: {
-    fontSize: 16,
-    color: 'rgba(255,255,255,0.9)',
-    fontWeight: '500',
-    textAlign: 'center',
-    marginBottom: 16,
-  },
-  dbStatus: {
-    paddingHorizontal: 16,
-    paddingVertical: 8,
-    borderRadius: 20,
-    marginBottom: 8,
-  },
-  dbConnected: {
-    backgroundColor: 'rgba(76, 175, 80, 0.2)',
-  },
-  dbDisconnected: {
-    backgroundColor: 'rgba(255, 193, 7, 0.2)',
-  },
-  dbStatusText: {
-    color: '#ffffff',
-    fontSize: 12,
-    fontWeight: '600',
-  },
-  formContainer: {
-    paddingHorizontal: width * 0.08,
-    width: '100%',
-    maxWidth: 400,
-    alignSelf: 'center',
-  },
+  logo: { width: width * 0.18, height: width * 0.18 },
+  welcomeText: { fontSize: 24, fontWeight: "700", color: DARK_TEXT },
+  statusText: { fontSize: 11, fontWeight: "700", marginTop: 8 },
+  connectedText: { color: SUCCESS_GREEN },
+  disconnectedText: { color: ERROR_RED },
+  formContainer: { paddingHorizontal: 30 },
   inputContainer: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: 'rgba(255, 255, 255, 0.15)',
-    borderRadius: 10,
-    paddingHorizontal: 16,
-    marginBottom: 16,
-    height: 56,
-    borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.2)',
-  },
-  inputIcon: {
-    marginRight: 12,
-  },
-  input: {
-    flex: 1,
-    height: '100%',
-    color: '#ffffff',
-    fontSize: 16,
-    fontWeight: '500',
-    paddingVertical: 0,
-  },
-  visibilityToggle: {
-    padding: 8,
-  },
-  pinIndicatorContainer: {
     flexDirection: "row",
     alignItems: "center",
-    marginBottom: 8,
-    paddingHorizontal: 4,
-  },
-  pinIndicatorText: {
-    fontSize: 12,
-    color: "rgba(255,255,255,0.6)",
-    marginLeft: 6,
-    fontWeight: "500",
-  },
-  forgotPassword: {
-    alignItems: 'flex-end',
-    marginBottom: 24,
-  },
-  forgotPasswordText: {
-    color: 'rgba(255,255,255,0.9)',
-    fontSize: 14,
-    fontWeight: '500',
-  },
-  loginButton: {
-    width: '100%',
-    borderRadius: 10,
-    overflow: 'hidden',
-    marginBottom: 24,
-    elevation: 3,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.2,
-    shadowRadius: 4,
-  },
-  disabledButton: {
-    opacity: 0.6,
-  },
-  buttonGradient: {
-    paddingVertical: 16,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  buttonText: {
-    color: '#0136c0',
-    fontSize: 16,
-    fontWeight: '600',
-  },
-  signupContainer: {
-    flexDirection: 'row',
-    justifyContent: 'center',
-    marginTop: 8,
-    marginBottom: 20,
-  },
-  signupText: {
-    color: 'rgba(255,255,255,0.9)',
-    fontSize: 14,
-    fontWeight: '500',
-  },
-  signupLink: {
-    color: '#ffffff',
-    fontWeight: '600',
-    fontSize: 14,
-    textDecorationLine: 'underline',
-  },
-  securityInfoContainer: {
-    backgroundColor: 'rgba(255, 255, 255, 0.1)',
-    padding: 12,
-    borderRadius: 8,
+    backgroundColor: WHITE,
+    borderRadius: 12,
+    paddingHorizontal: 15,
+    marginBottom: 15,
+    height: 58,
     borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.2)',
+    borderColor: CARD_BORDER,
   },
-  securityInfoText: {
-    color: 'rgba(255, 255, 255, 0.8)',
-    fontSize: 12,
-    textAlign: 'center',
+  inputIcon: { marginRight: 10 },
+  input: { flex: 1, fontSize: 16, color: DARK_TEXT },
+  loginButton: { marginTop: 10, borderRadius: 12, overflow: "hidden" },
+  disabledButton: { opacity: 0.7 },
+  buttonBackground: {
+    paddingVertical: 16,
+    alignItems: "center",
+    backgroundColor: PRIMARY_BLUE,
+  },
+  buttonText: { color: WHITE, fontSize: 16, fontWeight: "700" },
+  signupContainer: {
+    flexDirection: "row",
+    justifyContent: "center",
+    marginTop: 25,
+  },
+  signupText: { color: LIGHT_TEXT, fontSize: 14 },
+  signupLink: {
+    color: PRIMARY_BLUE,
+    fontWeight: "700",
+    textDecorationLine: "underline",
   },
 });
 

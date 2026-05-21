@@ -1,315 +1,240 @@
-import { StatusBar } from 'expo-status-bar';
-import { NavigationContainer } from '@react-navigation/native';
-import { createNativeStackNavigator } from '@react-navigation/native-stack';
-import React, { useEffect, useState, useRef } from 'react';
-import { View, ActivityIndicator, Text } from 'react-native';
-import * as Notifications from 'expo-notifications';
-import { 
-  isAuthenticated, 
-  testSupabaseConnection 
-} from './screens/supabase';
-import { NotificationService } from './screens/services/notificationService';
+import React, { useEffect, useState, useRef } from "react";
+import { View, ActivityIndicator, Text, Image, StyleSheet } from "react-native";
+import { StatusBar } from "expo-status-bar";
+import { NavigationContainer } from "@react-navigation/native";
+import { createNativeStackNavigator } from "@react-navigation/native-stack";
+import * as Notifications from "expo-notifications";
+
+// --- Supabase & Services ---
+import {
+  supabase,
+  isAuthenticated,
+  testSupabaseConnection,
+} from "./screens/supabase";
+import { NotificationService } from "./screens/services/notificationService";
+
+// --- Screen Imports ---
+import HomeScreen from "./screens/HomeScreen";
+import LoginScreen from "./screens/LoginScreen";
+import ProfileScreen from "./screens/ProfileScreen";
+import NotificationsScreen from "./screens/NotificationsScreen";
+import UtilitiesScreen from "./screens/UtilitiesScreen";
+import SignupScreen from "./screens/SignUpScreen";
+import UserTypeScreen from "./screens/UserTypeScreen";
+import VendorSignup from "./screens/VendorSignup";
+import CustomerSignup from "./screens/CustomerSignup";
+import PasswordScreen from "./screens/PasswordScreen";
+import SpendCard from "./screens/SpendCard";
+import AirtimeScreen from "./screens/AirtimeScreen";
+import SendScreen from "./screens/SendScreen";
+import TransactionHistory from "./screens/TransactionHistory";
+import RecieveScreen from "./screens/RecieveScreen";
+import SuccessPay from "./screens/SuccessPay";
+import EconetScreen from "./screens/EconetScreen";
+import MyChangeXScreen from "./screens/MyChangeXScreen";
+import OmariScreen from "./screens/OmariScreen";
+import OneMoneyScreen from "./screens/OneMoneyScreen";
+import PayNowScreen from "./screens/PayNowScreen";
+import OTPVerificationScreen from "./screens/OTPVerificationScreen";
+import CouponTransactionsScreen from "./screens/CouponTransactionsScreen";
 
 const Stack = createNativeStackNavigator();
+
+// --- Constants ---
+const PRIMARY_BLUE = "#0136c0";
+const BACKGROUND_COLOR = "#f8f9fa";
+const LIGHT_TEXT = "#666666";
 
 export default function App() {
   const [user, setUser] = useState(null);
   const [loading, setLoading] = useState(true);
-  const [dbStatus, setDbStatus] = useState('checking');
   const [notifications, setNotifications] = useState([]);
   const [unreadCount, setUnreadCount] = useState(0);
-  
-  // NEW: Global state for refreshing Home screen
+
+  // Global state for refreshing Home screen
   const [homeRefreshTrigger, setHomeRefreshTrigger] = useState(0);
   const [lastTransaction, setLastTransaction] = useState(null);
-  
-  // Navigation ref for global access
+
   const navigationRef = useRef(null);
 
   useEffect(() => {
+    // 1. Initial Launch Logic
     initializeApp();
-    setupGlobalNotificationListeners();
-  }, []);
 
-  // NEW: Setup global notification listeners at App level
-  const setupGlobalNotificationListeners = () => {
-    console.log('🔔 Setting up global notification listeners in App.js...');
-    
-    // Setup Android channels
-    NotificationService.setupNotificationChannels();
-    
-    // Listen for notifications received while app is foregrounded
-    const receivedSubscription = Notifications.addNotificationReceivedListener(notification => {
-      console.log('📱 Global (App.js): Notification received:', notification);
-      
-      const { title, body, data } = notification.request.content;
-      
-      // Create new notification object using helper method
-      const newNotification = NotificationService.createNotificationObject(notification);
-      
-      if (!newNotification) {
-        // Fallback if helper method doesn't exist
-        newNotification = {
-          id: `push_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
-          type: data.type === 'transaction_received' ? 'received' : 
-                data.type === 'transaction_sent' ? 'sent' : 
-                data.type === 'change_coupon' ? 'completed' : 'system',
-          title: title || 'MyChangeX Notification',
-          message: body || '',
-          amount: data.amount ? parseFloat(data.amount) : null,
-          timestamp: data.timestamp || new Date().toISOString(),
-          transactionId: data.transaction_id || null,
-          read: false,
-          icon: data.type === 'transaction_received' ? 'arrow-down' : 
-                data.type === 'transaction_sent' ? 'arrow-up' : 
-                data.type === 'change_coupon' ? 'checkmark-circle' : 'notifications',
-          color: data.type === 'transaction_received' ? '#4CAF50' : 
-                 data.type === 'transaction_sent' ? '#FF6B6B' : 
-                 data.type === 'change_coupon' ? '#4CAF50' : '#FFA726',
-          platform: 'MyChangeX',
-          isPushNotification: true,
-        };
-      }
-
-      // Update notifications state
-      setNotifications(prev => [newNotification, ...prev]);
-      setUnreadCount(prev => prev + 1);
-      
-      // ✅ CRITICAL: If it's a transaction notification, trigger Home screen refresh
-      if (data.type === 'transaction_received' || data.type === 'transaction_sent') {
-        console.log('💰 Global: Transaction notification detected, triggering Home refresh');
-        
-        // Update last transaction info
-        setLastTransaction({
-          type: data.type,
-          amount: data.amount,
-          timestamp: new Date().toISOString(),
-          transactionId: data.transaction_id
-        });
-        
-        // Trigger Home screen refresh by incrementing the trigger
-        setHomeRefreshTrigger(prev => prev + 1);
-        
-        console.log('🔄 Home refresh trigger updated:', homeRefreshTrigger + 1);
+    // 2. Auth State Listener
+    // We listen for SIGNED_IN and SIGNED_OUT to swap the UI automatically
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((event, session) => {
+      console.log(`🔐 Auth Event: ${event}`);
+      if (session?.user) {
+        setUser(session.user);
+      } else {
+        setUser(null);
       }
     });
 
-    // Listen for notification responses (user taps on notification)
-    const responseSubscription = Notifications.addNotificationResponseReceivedListener(response => {
-      console.log('👆 Global: Notification response:', response);
-      const { data } = response.notification.request.content;
-      
-      // Navigate based on notification type
-      if (navigationRef.current?.isReady()) {
-        if (data.screen) {
-          console.log('📍 Navigating to:', data.screen);
-          navigationRef.current.navigate(data.screen);
-        } else if (data.type === 'transaction_received' || data.type === 'transaction_sent') {
-          console.log('📍 Navigating to Notifications for transaction');
-          navigationRef.current.navigate('Notifications');
-        }
-      }
-    });
-
-    console.log('✅ Global notification listeners setup complete');
+    // 3. Notification Listeners
+    const cleanupNotifications = setupGlobalNotificationListeners();
 
     return () => {
-      receivedSubscription.remove();
-      responseSubscription.remove();
-      console.log('🔕 Global notification listeners cleaned up');
+      if (cleanupNotifications) cleanupNotifications();
+      subscription.unsubscribe();
     };
-  };
+  }, []);
 
   const initializeApp = async () => {
     try {
-      console.log('🚀 Initializing app...');
-      
-      // Test database connection
-      console.log('🔌 Testing database connection...');
-      const connectionResult = await testSupabaseConnection();
-      
-      if (connectionResult.connected) {
-        setDbStatus('connected');
-        console.log('✅ Database connection successful');
-        
-        if (connectionResult.tableExists) {
-          console.log('✅ Profiles table exists');
-        } else {
-          console.log('ℹ️ Profiles table does not exist');
-        }
-      } else {
-        setDbStatus('disconnected');
-        console.log('❌ Database connection failed');
-      }
-
-      // Check authentication state
-      console.log('🔍 Checking authentication state...');
+      await testSupabaseConnection();
       const authResult = await isAuthenticated();
-      
-      if (authResult.success) {
-        console.log('📱 Auth check:', authResult.authenticated ? `User: ${authResult.user?.full_name}` : 'No user session');
-        setUser(authResult.authenticated ? authResult.user : null);
-        
-        // Initialize push notifications for authenticated user
-        if (authResult.authenticated && authResult.user?.id) {
-          console.log('📱 Initializing push notifications for authenticated user');
-          try {
-            const token = await NotificationService.registerForPushNotifications();
-            if (token) {
-              await NotificationService.savePushToken(authResult.user.id, token);
-            }
-          } catch (error) {
-            console.error('❌ Push notification initialization error:', error);
-          }
+
+      if (authResult.success && authResult.authenticated) {
+        setUser(authResult.user);
+
+        // Register for push tokens
+        const token = await NotificationService.registerForPushNotifications();
+        if (token) {
+          await NotificationService.savePushToken(authResult.user.id, token);
         }
-      } else {
-        console.error('❌ Auth check failed:', authResult.error);
-        setUser(null);
       }
-      
     } catch (error) {
-      console.error('❌ App initialization failed:', error);
-      setUser(null);
-      setDbStatus('error');
+      console.error("❌ Initialization failed:", error);
     } finally {
       setLoading(false);
     }
   };
 
+  const setupGlobalNotificationListeners = () => {
+    NotificationService.setupNotificationChannels();
+
+    const receivedSub = Notifications.addNotificationReceivedListener(
+      (notification) => {
+        const { title, body, data } = notification.request.content;
+
+        const newNotif = {
+          id: `push_${Date.now()}`,
+          type: data.type || "system",
+          title: title || "Notification",
+          message: body || "",
+          amount: data.amount ? parseFloat(data.amount) : null,
+          timestamp: new Date().toISOString(),
+          read: false,
+        };
+
+        setNotifications((prev) => [newNotif, ...prev]);
+        setUnreadCount((prev) => prev + 1);
+
+        if (data.type?.includes("transaction")) {
+          setLastTransaction({ type: data.type, amount: data.amount });
+          setHomeRefreshTrigger((prev) => prev + 1);
+        }
+      },
+    );
+
+    const responseSub = Notifications.addNotificationResponseReceivedListener(
+      (response) => {
+        const { data } = response.notification.request.content;
+        if (navigationRef.current?.isReady()) {
+          const target =
+            data.screen ||
+            (data.type?.includes("transaction") ? "Notifications" : "Home");
+          navigationRef.current.navigate(target);
+        }
+      },
+    );
+
+    return () => {
+      receivedSub.remove();
+      responseSub.remove();
+    };
+  };
+
   if (loading) {
     return (
-      <View style={{ 
-        flex: 1, 
-        justifyContent: 'center', 
-        alignItems: 'center', 
-        backgroundColor: '#0136c0' 
-      }}>
-        <ActivityIndicator size="large" color="#ffffff" />
-        <Text style={{ 
-          color: '#ffffff', 
-          marginTop: 16, 
-          fontSize: 16,
-          fontWeight: '500',
-          textAlign: 'center'
-        }}>
-          Loading ChangeX...{'\n'}
-          <Text style={{ fontSize: 12, opacity: 0.8 }}>
-            {dbStatus === 'checking' && '🔌 Checking database...'}
-            {dbStatus === 'connected' && '✅ Database connected'}
-            {dbStatus === 'disconnected' && '❌ Database offline'}
-          </Text>
-        </Text>
+      <View style={styles.loadingContainer}>
+        <View style={styles.logoBorderContainer}>
+          <Image
+            source={require("./assets/logo.png")}
+            style={styles.logo}
+            resizeMode="contain"
+          />
+        </View>
+        <ActivityIndicator
+          size="large"
+          color={PRIMARY_BLUE}
+          style={styles.spinner}
+        />
+        <Text style={styles.loadingText}>Loading MyChangeX...</Text>
       </View>
     );
   }
-
-  console.log('🎯 App rendering - User:', user ? `Authenticated (${user.full_name})` : 'Not authenticated');
-  console.log('🌐 Database status:', dbStatus);
-  console.log('📱 Notification state:', { 
-    notificationCount: notifications.length, 
-    unreadCount: unreadCount,
-    homeRefreshTrigger: homeRefreshTrigger,
-    lastTransaction: lastTransaction
-  });
 
   return (
     <NavigationContainer ref={navigationRef}>
       <Stack.Navigator screenOptions={{ headerShown: false }}>
         {user ? (
-          // User is authenticated - show main app screens
-          <>
+          // ✅ AUTHENTICATED FLOW
+          <Stack.Group>
             <Stack.Screen name="Home">
               {(props) => (
-                <HomeScreen 
-                  {...props} 
+                <HomeScreen
+                  {...props}
                   unreadCount={unreadCount}
-                  // NEW: Pass refresh trigger to HomeScreen
                   homeRefreshTrigger={homeRefreshTrigger}
                   lastTransaction={lastTransaction}
                   setHomeRefreshTrigger={setHomeRefreshTrigger}
                 />
               )}
             </Stack.Screen>
-            <Stack.Screen name="SpendCard" component={SpendCard} />
-            <Stack.Screen name="Profile" component={ProfileScreen} />
-            <Stack.Screen name="Airtime" component={AirtimeScreen} />
-            <Stack.Screen name="Send" component={SendScreen} />
-            <Stack.Screen name="Recieve" component={RecieveScreen} />
             <Stack.Screen name="Notifications">
               {(props) => (
-                <NotificationsScreen 
-                  {...props} 
+                <NotificationsScreen
+                  {...props}
                   notifications={notifications}
                   setNotifications={setNotifications}
                   setUnreadCount={setUnreadCount}
                 />
               )}
             </Stack.Screen>
-            {/* ADD THIS NEW SCREEN */}
-            <Stack.Screen name="CouponTransactions" component={CouponTransactionsScreen} />
-            <Stack.Screen name="TransactionHistory" component={TransactionHistory} />
-            <Stack.Screen name="SuccessPay" component={SuccessPay} />
+            <Stack.Screen name="Airtime" component={AirtimeScreen} />
+            <Stack.Screen name="PayNow" component={PayNowScreen} />
+            <Stack.Screen name="SpendCard" component={SpendCard} />
+            <Stack.Screen name="Send" component={SendScreen} />
+            <Stack.Screen name="Recieve" component={RecieveScreen} />
             <Stack.Screen name="Utilities" component={UtilitiesScreen} />
             <Stack.Screen name="Econet" component={EconetScreen} />
-            <Stack.Screen name="MyChangeX" component={MyChangeXScreen} /> 
             <Stack.Screen name="Omari" component={OmariScreen} />
+            <Stack.Screen name="OneMoney" component={OneMoneyScreen} />
+            <Stack.Screen name="MyChangeX" component={MyChangeXScreen} />
+            <Stack.Screen
+              name="TransactionHistory"
+              component={TransactionHistory}
+            />
+            <Stack.Screen
+              name="CouponTransaction"
+              component={CouponTransactionsScreen}
+            />
+            <Stack.Screen name="SuccessPay" component={SuccessPay} />
+            <Stack.Screen name="Profile" component={ProfileScreen} />
 
-            {/* Keep auth screens available for logout/login flow */}
+            {/* CRITICAL: Include Auth screens as fallbacks to prevent the "Login was not handled" error */}
             <Stack.Screen name="Login" component={LoginScreen} />
             <Stack.Screen name="Signup" component={SignupScreen} />
-            <Stack.Screen name="UserType" component={UserTypeScreen} />
-            <Stack.Screen name="VendorSignup" component={VendorSignup} />
-            <Stack.Screen name="CustomerSignup" component={CustomerSignup} />
-            <Stack.Screen name="Password" component={PasswordScreen} />
-            <Stack.Screen name="OTPVerification" component={OTPVerificationScreen} />
-          </>
+          </Stack.Group>
         ) : (
-          // User is not authenticated - show auth screens with main app screens as fallback
-          <>
+          // ❌ GUEST FLOW
+          <Stack.Group>
             <Stack.Screen name="Login" component={LoginScreen} />
             <Stack.Screen name="Signup" component={SignupScreen} />
             <Stack.Screen name="UserType" component={UserTypeScreen} />
             <Stack.Screen name="VendorSignup" component={VendorSignup} />
             <Stack.Screen name="CustomerSignup" component={CustomerSignup} />
             <Stack.Screen name="Password" component={PasswordScreen} />
-            <Stack.Screen name="OTPVerification" component={OTPVerificationScreen} />
-            
-            {/* Main app screens available as fallback - they'll redirect to login */}
-            <Stack.Screen name="Home">
-              {(props) => (
-                <HomeScreen 
-                  {...props} 
-                  unreadCount={unreadCount}
-                  homeRefreshTrigger={homeRefreshTrigger}
-                  lastTransaction={lastTransaction}
-                  setHomeRefreshTrigger={setHomeRefreshTrigger}
-                />
-              )}
-            </Stack.Screen>
-            <Stack.Screen name="Profile" component={ProfileScreen} />
-            <Stack.Screen name="Notifications">
-              {(props) => (
-                <NotificationsScreen 
-                  {...props} 
-                  notifications={notifications}
-                  setNotifications={setNotifications}
-                  setUnreadCount={setUnreadCount}
-                />
-              )}
-            </Stack.Screen>
-            {/* ADD THIS NEW SCREEN */}
-            <Stack.Screen name="CouponTransactions" component={CouponTransactionsScreen} />
-            <Stack.Screen name="SpendCard" component={SpendCard} />
-            <Stack.Screen name="Airtime" component={AirtimeScreen} />
-            <Stack.Screen name="Send" component={SendScreen} />
-            <Stack.Screen name="Recieve" component={RecieveScreen} />
-            <Stack.Screen name="TransactionHistory" component={TransactionHistory} />
-            <Stack.Screen name="SuccessPay" component={SuccessPay} />
-            <Stack.Screen name="Utilities" component={UtilitiesScreen} />
-            <Stack.Screen name="Econet" component={EconetScreen} />
-            <Stack.Screen name="MyChangeX" component={MyChangeXScreen} /> 
-            <Stack.Screen name="Omari" component={OmariScreen} />
-          </>
+            <Stack.Screen
+              name="OTPVerification"
+              component={OTPVerificationScreen}
+            />
+          </Stack.Group>
         )}
       </Stack.Navigator>
       <StatusBar style="auto" />
@@ -317,26 +242,24 @@ export default function App() {
   );
 }
 
-// Add these imports at the top with your other imports
-import HomeScreen from './screens/HomeScreen';
-import LoginScreen from './screens/LoginScreen';
-import ProfileScreen from './screens/ProfileScreen';
-import NotificationsScreen from './screens/NotificationsScreen';
-import UtilitiesScreen from './screens/UtilitiesScreen';
-import SignupScreen from './screens/SignUpScreen';
-import UserTypeScreen from './screens/UserTypeScreen';
-import VendorSignup from './screens/VendorSignup';
-import CustomerSignup from './screens/CustomerSignup';
-import PasswordScreen from './screens/PasswordScreen';
-import SpendCard from './screens/SpendCard';
-import AirtimeScreen from './screens/AirtimeScreen';
-import SendScreen from './screens/SendScreen';
-import TransactionHistory from './screens/TransactionHistory';
-import RecieveScreen from './screens/RecieveScreen';
-import SuccessPay from './screens/SuccessPay';
-import EconetScreen from './screens/EconetScreen';
-import MyChangeXScreen from './screens/MyChangeXScreen';
-import OmariScreen from './screens/OmariScreen';
-import OTPVerificationScreen from './screens/OTPVerificationScreen';
-// ADD THIS IMPORT
-import CouponTransactionsScreen from './screens/CouponTransactionsScreen';
+const styles = StyleSheet.create({
+  loadingContainer: {
+    flex: 1,
+    justifyContent: "center",
+    alignItems: "center",
+    backgroundColor: BACKGROUND_COLOR,
+  },
+  logoBorderContainer: {
+    width: 120,
+    height: 120,
+    borderRadius: 60,
+    backgroundColor: PRIMARY_BLUE,
+    justifyContent: "center",
+    alignItems: "center",
+    marginBottom: 30,
+    padding: 16,
+  },
+  logo: { width: 80, height: 80 },
+  spinner: { marginBottom: 20 },
+  loadingText: { color: LIGHT_TEXT, fontSize: 16, fontWeight: "500" },
+});

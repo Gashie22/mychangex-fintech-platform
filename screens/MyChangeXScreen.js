@@ -12,10 +12,15 @@ import {
   KeyboardAvoidingView,
   ScrollView,
   Alert,
+  Dimensions,
+  StatusBar,
+  TouchableOpacity,
+  Image,
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import { useNavigation, useRoute } from '@react-navigation/native';
+import { Ionicons, MaterialIcons } from '@expo/vector-icons';
 import { 
   supabase, 
   formatZimbabwePhone, 
@@ -25,8 +30,23 @@ import {
 } from './supabase';
 import { NotificationService } from '../screens/services/notificationService';
 
-// Reusable custom modal for displaying messages
-const MessageModal = ({ visible, title, message, onClose }) => {
+const { width, height } = Dimensions.get('window');
+
+// Updated to match HomeScreen colors
+const PRIMARY_BLUE = "#0136c0";
+const ACCENT_BLUE = "#0136c0";
+const LIGHT_BLUE = "#f5f8ff";
+const WHITE = "#ffffff";
+const LIGHT_TEXT = "#666666";
+const DARK_TEXT = "#1A1A1A";
+const CARD_BG = "#ffffff";
+const CARD_BORDER = "#eaeaea";
+const SUCCESS_GREEN = "#00C853";
+const ERROR_RED = "#FF5252";
+const BACKGROUND_COLOR = "#f8f9fa";
+
+// Reusable custom modal for displaying messages - Updated to match HomeScreen
+const MessageModal = ({ visible, title, message, onClose, type = 'info' }) => {
   return (
     <Modal
       visible={visible}
@@ -35,12 +55,25 @@ const MessageModal = ({ visible, title, message, onClose }) => {
       onRequestClose={onClose}
     >
       <View style={styles.modalOverlay}>
-        <View style={styles.modalContent}>
-          <Text style={styles.modalTitle}>{title}</Text>
-          <Text style={styles.modalMessage}>{message}</Text>
-          <Pressable style={styles.modalButton} onPress={onClose}>
-            <Text style={styles.modalButtonText}>OK</Text>
-          </Pressable>
+        <Pressable style={styles.modalBackdrop} onPress={onClose} />
+        <View style={styles.messageModalContent}>
+          <View style={styles.messageModalHeader}>
+            <View style={styles.messageModalTitleContainer}>
+              <Ionicons 
+                name={type === 'success' ? "checkmark-circle" : type === 'error' ? "alert-circle" : "information-circle"} 
+                size={24} 
+                color={type === 'success' ? SUCCESS_GREEN : type === 'error' ? ERROR_RED : PRIMARY_BLUE} 
+              />
+              <Text style={styles.messageModalTitle}>{title}</Text>
+            </View>
+            <TouchableOpacity onPress={onClose}>
+              <Ionicons name="close" size={24} color={LIGHT_TEXT} />
+            </TouchableOpacity>
+          </View>
+          <Text style={styles.messageModalMessage}>{message}</Text>
+          <TouchableOpacity style={styles.messageModalButton} onPress={onClose}>
+            <Text style={styles.messageModalButtonText}>OK</Text>
+          </TouchableOpacity>
         </View>
       </View>
     </Modal>
@@ -72,6 +105,7 @@ const MyChangeXScreen = () => {
     visible: false,
     title: '',
     message: '',
+    type: 'info'
   });
 
   // --- References & Permissions ---
@@ -90,7 +124,6 @@ const MyChangeXScreen = () => {
   useEffect(() => {
     fetchUserData();
     
-    // Check if we're in send-back mode from CouponTransactions
     if (route.params?.sendBackMode && route.params?.sendBackData) {
       const { recipientId, recipientPhone, recipientName, presetAmount, receivedAmount } = route.params.sendBackData;
       
@@ -101,11 +134,9 @@ const MyChangeXScreen = () => {
       setAmount(presetAmount || '');
       setOriginalReceivedAmount(receivedAmount || null);
       
-      // Verify the recipient exists
       verifyRecipient(recipientPhone, recipientId);
     }
     
-    // Cleanup timeout on unmount
     return () => {
       if (autoNavigateTimeoutRef.current) {
         clearTimeout(autoNavigateTimeoutRef.current);
@@ -113,7 +144,6 @@ const MyChangeXScreen = () => {
     };
   }, [route.params]);
 
-  // Helper function to verify recipient
   const verifyRecipient = async (phone, id) => {
     try {
       const formattedPhone = formatZimbabwePhone(phone);
@@ -130,6 +160,7 @@ const MyChangeXScreen = () => {
           visible: true,
           title: 'Error',
           message: 'Recipient not found. Please select recipient again.',
+          type: 'error'
         });
         setSendBackMode(false);
         setPhoneNumber('');
@@ -147,11 +178,10 @@ const MyChangeXScreen = () => {
     }
   };
 
-  // REAL-TIME BALANCE SUBSCRIPTION FOR MyChangeXScreen
+  // REAL-TIME BALANCE SUBSCRIPTION
   useEffect(() => {
     if (!userId) return;
 
-    // Subscribe to balance changes for this user
     const balanceSubscription = supabase
       .channel('mychangex_balance_changes')
       .on(
@@ -163,13 +193,11 @@ const MyChangeXScreen = () => {
           filter: `id=eq.${userId}`
         },
         (payload) => {
-          // Update local balance immediately
           setUserBalance(payload.new.balance);
         }
       )
       .subscribe();
 
-    // Cleanup subscription
     return () => {
       balanceSubscription.unsubscribe();
     };
@@ -178,7 +206,6 @@ const MyChangeXScreen = () => {
   // --- Data Fetching ---
   const fetchUserData = async () => {
     try {
-      // Get user from session (PIN-based auth)
       const sessionResult = await getUserSession();
       
       if (!sessionResult.success || !sessionResult.user) {
@@ -186,6 +213,7 @@ const MyChangeXScreen = () => {
           visible: true,
           title: 'Error',
           message: 'Please login again.',
+          type: 'error'
         });
         navigation.navigate('Login');
         return;
@@ -195,11 +223,9 @@ const MyChangeXScreen = () => {
       setUserId(user.id);
       setUserPhone(user.phone || '');
 
-      // Get user profile with balance
       const { data: profileData, error } = await getUserProfileByPhone(user.phone);
       
       if (error) {
-        // Use session data as fallback
         setUserBalance(user.balance || 0);
       } else {
         setUserBalance(profileData.balance || 0);
@@ -210,6 +236,7 @@ const MyChangeXScreen = () => {
         visible: true,
         title: 'Error',
         message: 'Failed to load user data.',
+        type: 'error'
       });
     }
   };
@@ -245,20 +272,20 @@ const MyChangeXScreen = () => {
       return {
         type: 'error',
         message: `Insufficient balance. You need $${shortage.toFixed(2)} more.`,
-        color: '#FF6B6B'
+        color: ERROR_RED
       };
     } else if (sendAmount >= 1.00) {
       return {
         type: 'error',
         message: 'Change coupons must be less than $1.00.',
-        color: '#FF6B6B'
+        color: ERROR_RED
       };
     } else {
       const remaining = userBalance - sendAmount;
       return {
         type: 'success', 
         message: `Remaining balance: $${remaining.toFixed(2)}`,
-        color: '#4CAF50'
+        color: SUCCESS_GREEN
       };
     }
   };
@@ -279,13 +306,12 @@ const MyChangeXScreen = () => {
 
   const getSendButtonColors = () => {
     if (!isSendEnabled()) {
-      return ['#CCCCCC', '#BBBBBB'];
+      return [LIGHT_BLUE, LIGHT_BLUE];
     } else {
-      return ['#4CAF50', '#45a049'];
+      return [PRIMARY_BLUE, PRIMARY_BLUE];
     }
   };
 
-  // Handle amount input change with validation
   const handleAmountChange = (text) => {
     const cleaned = text.replace(/[^0-9.]/g, '');
     const parts = cleaned.split('.');
@@ -309,7 +335,6 @@ const MyChangeXScreen = () => {
   };
 
   const handleSendCoupon = () => {
-    // If in send-back mode, show different modal
     if (sendBackMode) {
       Alert.alert(
         'Change Recipient',
@@ -319,7 +344,6 @@ const MyChangeXScreen = () => {
           { 
             text: 'Change Recipient', 
             onPress: () => {
-              // Reset to regular mode
               setSendBackMode(false);
               setPhoneNumber('');
               setRecipientName('');
@@ -347,6 +371,7 @@ const MyChangeXScreen = () => {
           visible: true,
           title: 'Permission Required',
           message: 'Camera permission is required to scan QR codes. Please enable it in your device settings.',
+          type: 'error'
         });
         return;
       }
@@ -367,24 +392,24 @@ const MyChangeXScreen = () => {
         visible: true,
         title: 'Error',
         message: 'Please enter a phone number.',
+        type: 'error'
       });
       return;
     }
 
     const formattedPhone = formatZimbabwePhone(phoneNumber);
 
-    // Check for self-transfer
     if (formattedPhone === userPhone) {
       setMessageModal({
         visible: true,
         title: 'Error',
         message: 'You cannot send money to yourself.',
+        type: 'error'
       });
       return;
     }
 
     try {
-      // Verify recipient exists
       const { data: recipientData, error } = await supabase
         .from('profiles')
         .select('id, full_name, phone, balance')
@@ -396,6 +421,7 @@ const MyChangeXScreen = () => {
           visible: true,
           title: 'Error',
           message: 'Recipient not found in the system.',
+          type: 'error'
         });
         return;
       }
@@ -403,13 +429,14 @@ const MyChangeXScreen = () => {
       setRecipientName(recipientData.full_name || 'User');
       setRecipientId(recipientData.id);
       setShowPhoneFormModal(false);
-      setSendBackMode(false); // Exit send-back mode if user manually selects recipient
+      setSendBackMode(false);
       setOriginalReceivedAmount(null);
 
       setMessageModal({
         visible: true,
         title: 'Recipient Found',
         message: `Recipient: ${recipientData.full_name || 'User'} (${phoneNumber}). You can now enter the amount and send.`,
+        type: 'success'
       });
 
     } catch (error) {
@@ -417,6 +444,7 @@ const MyChangeXScreen = () => {
         visible: true,
         title: 'Error',
         message: 'Failed to verify recipient. Please try again.',
+        type: 'error'
       });
     }
   };
@@ -438,6 +466,7 @@ const MyChangeXScreen = () => {
             visible: true,
             title: 'Error',
             message: 'You cannot send money to yourself.',
+            type: 'error'
           });
           setShowCamera(false);
           isScanning.current = false;
@@ -455,6 +484,7 @@ const MyChangeXScreen = () => {
             visible: true,
             title: 'Error',
             message: 'Recipient not found in the system.',
+            type: 'error'
           });
           setShowCamera(false);
           isScanning.current = false;
@@ -465,13 +495,14 @@ const MyChangeXScreen = () => {
         setRecipientName(recipientData.full_name || 'User');
         setRecipientId(recipientData.id);
         setShowCamera(false);
-        setSendBackMode(false); // Exit send-back mode
+        setSendBackMode(false);
         setOriginalReceivedAmount(null);
 
         setMessageModal({
           visible: true,
           title: 'QR Scanned',
           message: `Coupon scanned for ${recipientData.full_name || 'User'} (${scannedPhone}). You can now enter the amount and send.`,
+          type: 'success'
         });
 
       } else {
@@ -480,6 +511,7 @@ const MyChangeXScreen = () => {
           visible: true,
           title: 'Invalid QR Code',
           message: 'This is not a valid coupon QR code. Please try again or enter the number manually.',
+          type: 'error'
         });
       }
     } catch (error) {
@@ -494,6 +526,7 @@ const MyChangeXScreen = () => {
             visible: true,
             title: 'Error',
             message: 'You cannot send money to yourself.',
+            type: 'error'
           });
           setShowCamera(false);
           isScanning.current = false;
@@ -511,6 +544,7 @@ const MyChangeXScreen = () => {
             visible: true,
             title: 'Error',
             message: 'Recipient not found in the system.',
+            type: 'error'
           });
           setShowCamera(false);
           isScanning.current = false;
@@ -521,12 +555,13 @@ const MyChangeXScreen = () => {
         setRecipientName(recipientData.full_name || 'User');
         setRecipientId(recipientData.id);
         setShowCamera(false);
-        setSendBackMode(false); // Exit send-back mode
+        setSendBackMode(false);
         setOriginalReceivedAmount(null);
         setMessageModal({
           visible: true,
           title: 'QR Scanned',
           message: `Detected phone number: ${phoneMatch[0]}. You can now enter the amount and send.`,
+          type: 'success'
         });
       } else {
         setShowCamera(false);
@@ -534,6 +569,7 @@ const MyChangeXScreen = () => {
           visible: true,
           title: 'Invalid QR Code',
           message: 'The scanned code is not a valid phone number or coupon.',
+          type: 'error'
         });
       }
     } finally {
@@ -541,10 +577,8 @@ const MyChangeXScreen = () => {
     }
   }, [userPhone]);
 
-  // Simplified coupon restriction logic
   const checkCouponRestriction = async () => {
     try {
-      // If user is sending back to someone who sent them a coupon, allow it
       const { data: receivedCoupons } = await supabase
         .from('transactions')
         .select('*')
@@ -553,74 +587,68 @@ const MyChangeXScreen = () => {
         .lt('amount', 1.00)
         .limit(1);
 
-      // If user received a coupon from this recipient, allow send-back
       if (receivedCoupons && receivedCoupons.length > 0) {
         return { isValid: true, isSendBack: true };
       }
 
-      // For first-time sends, always allow (since amount is already validated to be < $1.00)
       return { isValid: true, isSendBack: false };
 
     } catch (error) {
-      // If we can't check restrictions, allow the transaction
       return { isValid: true, isSendBack: false };
     }
   };
 
-  // Handle the "Send" button press
   const handleSend = async () => {
-    // --- Input Validation ---
     if (!phoneNumber) {
-      setMessageModal({ visible: true, title: 'Error', message: 'Please enter or scan a recipient phone number.' });
+      setMessageModal({ visible: true, title: 'Error', message: 'Please enter or scan a recipient phone number.', type: 'error' });
       return;
     }
     
     const sendAmount = parseFloat(amount);
     if (!amount || sendAmount <= 0) {
-      setMessageModal({ visible: true, title: 'Error', message: 'Please enter a valid amount.' });
+      setMessageModal({ visible: true, title: 'Error', message: 'Please enter a valid amount.', type: 'error' });
       return;
     }
     
-    // --- CHANGE COUPON LIMIT VALIDATION ---
     if (sendAmount >= 1.00) {
       setMessageModal({ 
         visible: true, 
         title: 'Change Coupon Limit', 
-        message: 'Change coupons must be less than $1.00. Please enter an amount between $0.01 and $0.99.' 
+        message: 'Change coupons must be less than $1.00. Please enter an amount between $0.01 and $0.99.',
+        type: 'error'
       });
       return;
     }
     
-    // --- BALANCE VALIDATION ---
     if (exceedsBalance()) {
       setMessageModal({ 
         visible: true, 
         title: 'Insufficient Balance', 
-        message: `You cannot send $${sendAmount.toFixed(2)}. Your balance is only $${userBalance.toFixed(2)}.` 
+        message: `You cannot send $${sendAmount.toFixed(2)}. Your balance is only $${userBalance.toFixed(2)}.`,
+        type: 'error'
       });
       return;
     }
 
     const formattedRecipientPhone = formatZimbabwePhone(phoneNumber);
     if (formattedRecipientPhone === userPhone) {
-      setMessageModal({ visible: true, title: 'Error', message: 'You cannot send money to yourself.' });
+      setMessageModal({ visible: true, title: 'Error', message: 'You cannot send money to yourself.', type: 'error' });
       return;
     }
 
     if (!recipientId) {
-      setMessageModal({ visible: true, title: 'Error', message: 'Recipient not properly identified. Please reselect recipient.' });
+      setMessageModal({ visible: true, title: 'Error', message: 'Recipient not properly identified. Please reselect recipient.', type: 'error' });
       return;
     }
 
-    // --- SIMPLIFIED COUPON RESTRICTION CHECK ---
     const restrictionCheck = await checkCouponRestriction();
     
-    // If in send-back mode but restriction check says it's not a valid send-back
     if (sendBackMode && !restrictionCheck.isSendBack) {
       setMessageModal({
         visible: true,
         title: 'Coupon Restriction',
         message: 'This appears to not be a valid send-back transaction. Please verify you received a coupon from this user first.',
+        type: 'error'
       });
       return;
     }
@@ -630,6 +658,7 @@ const MyChangeXScreen = () => {
         visible: true,
         title: 'Coupon Restriction',
         message: 'You can only send coupons to users who have sent you coupons first.',
+        type: 'error'
       });
       return;
     }
@@ -637,17 +666,13 @@ const MyChangeXScreen = () => {
     setLoading(true);
 
     try {
-      // OPTIMISTIC UPDATE: Update UI immediately for better UX
       const oldBalance = userBalance;
       const newBalance = oldBalance - sendAmount;
       setUserBalance(newBalance);
 
-      // Try RPC method
       let transactionResult = await transferFunds(userId, recipientId, sendAmount);
 
-      // If RPC fails, use manual method
       if (!transactionResult.success) {
-        // Create transaction record
         const { data: transaction, error: transactionError } = await supabase
           .from('transactions')
           .insert({
@@ -667,7 +692,6 @@ const MyChangeXScreen = () => {
           throw new Error(`Transaction creation failed: ${transactionError.message}`);
         }
         
-        // Update sender balance
         const { error: senderError } = await supabase
           .from('profiles')
           .update({ 
@@ -677,10 +701,9 @@ const MyChangeXScreen = () => {
           .eq('id', userId);
           
         if (senderError) {
-          throw new Error(`Sender update failed: ${senderError.message}`);
+            throw new Error(`Sender update failed: ${senderError.message}`);
         }
         
-        // Update receiver balance
         const { data: receiverProfile } = await supabase
           .from('profiles')
           .select('balance')
@@ -709,12 +732,10 @@ const MyChangeXScreen = () => {
       }
 
       if (!transactionResult.success) {
-        // REVERT optimistic update if transaction fails
         setUserBalance(oldBalance);
         throw new Error(transactionResult.error || 'Transaction failed');
       }
 
-      // ✅ PUSH NOTIFICATION: Send local notification to sender
       const notificationTitle = sendBackMode || restrictionCheck.isSendBack 
         ? 'Coupon Sent Back! 🔄' 
         : 'Change Coupon Sent! 🎉';
@@ -735,7 +756,6 @@ const MyChangeXScreen = () => {
         }
       );
 
-      // Show success message with auto-navigation info
       const successMessage = sendBackMode || restrictionCheck.isSendBack
         ? `✅ Successfully sent back $${sendAmount.toFixed(2)} coupon to ${recipientName || phoneNumber}.\n\nYour new balance is $${newBalance.toFixed(2)}.\n\nRedirecting to Home in 3 seconds...`
         : `✅ Successfully sent $${sendAmount.toFixed(2)} change coupon to ${recipientName || phoneNumber}.\n\nYour new balance is $${newBalance.toFixed(2)}.\n\nRedirecting to Home in 3 seconds...`;
@@ -744,9 +764,9 @@ const MyChangeXScreen = () => {
         visible: true,
         title: sendBackMode || restrictionCheck.isSendBack ? 'Coupon Sent Back! 🔄' : 'Change Coupon Sent! 🎉',
         message: successMessage,
+        type: 'success'
       });
 
-      // Reset form fields after a short delay
       setTimeout(() => {
         setAmount('');
         setPhoneNumber('');
@@ -756,24 +776,19 @@ const MyChangeXScreen = () => {
         setOriginalReceivedAmount(null);
       }, 500);
 
-      // ✅ AUTOMATICALLY NAVIGATE TO HOME SCREEN AFTER 3 SECONDS
-      // Clear any existing timeout
       if (autoNavigateTimeoutRef.current) {
         clearTimeout(autoNavigateTimeoutRef.current);
       }
       
-      // Set new timeout for auto-navigation
       autoNavigateTimeoutRef.current = setTimeout(() => {
         navigation.navigate('Home');
       }, 3000);
 
     } catch (error) {
-      // REVERT optimistic update on error
       setUserBalance(oldBalance);
       
       let errorMessage = error.message || 'Failed to complete transaction. Please try again.';
       
-      // User-friendly error messages
       if (error.message.includes('Insufficient funds') || error.message.includes('balance')) {
         errorMessage = 'Insufficient balance for this transaction.';
       } else if (error.message.includes('not found')) {
@@ -786,89 +801,80 @@ const MyChangeXScreen = () => {
         visible: true,
         title: 'Transaction Failed',
         message: errorMessage,
+        type: 'error'
       });
     } finally {
       setLoading(false);
     }
   };
 
-  // Get balance status for display
   const balanceStatus = getBalanceStatus();
 
-  // Handle modal close with additional logic
   const handleMessageModalClose = () => {
     setMessageModal({ ...messageModal, visible: false });
     
-    // Clear auto-navigation timeout if modal is closed early
     if (autoNavigateTimeoutRef.current) {
       clearTimeout(autoNavigateTimeoutRef.current);
     }
   };
 
+  const HeaderBar = () => (
+    <View style={styles.header}>
+      <View style={styles.headerLeft}>
+        <TouchableOpacity 
+          style={styles.backButton}
+          onPress={() => navigation.goBack()}
+        >
+          <Ionicons name="arrow-back" size={24} color={DARK_TEXT} />
+        </TouchableOpacity>
+        <Text style={styles.headerTitle}>
+          {sendBackMode ? 'Send Back Coupon' : 'MyChangeX Send'}
+        </Text>
+      </View>
+      <TouchableOpacity 
+        style={styles.infoButton}
+        onPress={() => {
+          Alert.alert(
+            'Coupon Information',
+            'Send small change amounts (< $1.00) to other MyChangeX users.\n\n• First-time sends to any user allowed\n• Received coupons can be sent back\n• Auto-navigates to Home after sending',
+            [{ text: 'OK' }]
+          );
+        }}
+      >
+        <Ionicons name="information-circle-outline" size={24} color={DARK_TEXT} />
+      </TouchableOpacity>
+    </View>
+  );
+
   return (
-    <LinearGradient
-      colors={['#0136c0', '#0136c0']}
-      style={styles.background}
-      start={{ x: 0.5, y: 0 }}
-      end={{ x: 0.5, y: 1 }}
-    >
+    <View style={styles.background}>
+      <StatusBar barStyle="dark-content" backgroundColor={BACKGROUND_COLOR} />
       <SafeAreaView style={styles.safeArea}>
-        <ScrollView contentContainerStyle={styles.scrollContainer}>
-          <View style={styles.container}>
-            {/* Header */}
-            <Text style={styles.header}>
-              {sendBackMode ? 'Send Back Coupon' : 'Send Change Coupon'}
-            </Text>
-            
-            {/* Change Coupon Info */}
-            <View style={styles.infoContainer}>
-              {sendBackMode ? (
-                <>
-                  <Text style={styles.infoText}>
-                    🔄 Sending back coupon to original sender
-                  </Text>
-                  <Text style={[styles.infoText, { fontSize: 12, marginTop: 8 }]}>
-                    You can edit the amount to send back any portion of your received coupon
-                  </Text>
-                  {originalReceivedAmount && (
-                    <Text style={[styles.infoText, { fontSize: 12, marginTop: 4, color: '#FFA726' }]}>
-                      Original received amount: ${originalReceivedAmount.toFixed(2)}
-                    </Text>
-                  )}
-                </>
-              ) : (
-                <>
-                  <Text style={styles.infoText}>
-                    💡 Send small change amounts (less than $1.00) to other MyChangeX users
-                  </Text>
-                  <Text style={[styles.infoText, { fontSize: 12, marginTop: 8 }]}>
-                    🔄 Received coupons can be sent back to the original sender
-                  </Text>
-                </>
-              )}
-            </View>
-
-            {/* Balance Display */}
-            <View style={styles.balanceContainer}>
-              <Text style={styles.balanceLabel}>Your Balance</Text>
-              <Text style={styles.balanceAmount}>${userBalance.toFixed(2)}</Text>
-            </View>
-
-            {/* Recipient Info Display */}
+        <HeaderBar />
+        <ScrollView
+          contentContainerStyle={styles.scrollContent}
+          showsVerticalScrollIndicator={false}
+        >
+          <View style={styles.mainContent}>
+            {/* Recipient Card */}
+            <Text style={styles.sectionTitle}>Recipient</Text>
             {phoneNumber ? (
-              <View style={styles.recipientContainer}>
-                <Text style={styles.recipientLabel}>
-                  {sendBackMode ? 'Sending Back To' : 'Recipient'}
-                </Text>
+              <View style={[styles.card, styles.recipientCard]}>
+                <View style={styles.recipientHeader}>
+                  <Ionicons name="person-outline" size={20} color={PRIMARY_BLUE} />
+                  <Text style={styles.recipientLabel}>
+                    {sendBackMode ? 'Sending Back To' : 'Recipient'}
+                  </Text>
+                </View>
                 <Text style={styles.recipientInfo}>
                   {recipientName || 'User'} ({phoneNumber})
                 </Text>
                 {sendBackMode ? (
                   <Text style={styles.sendBackNotice}>
-                    💡 This is a "Send Back" transaction. You can edit the amount.
+                    💡 This is a "Send Back" transaction
                   </Text>
                 ) : (
-                  <Pressable 
+                  <TouchableOpacity 
                     style={styles.changeRecipientButton}
                     onPress={() => {
                       setPhoneNumber('');
@@ -878,121 +884,123 @@ const MyChangeXScreen = () => {
                     }}
                   >
                     <Text style={styles.changeRecipientText}>Change Recipient</Text>
-                  </Pressable>
+                  </TouchableOpacity>
                 )}
               </View>
-            ) : null}
+            ) : (
+              <TouchableOpacity 
+                style={[styles.card, styles.selectRecipientCard]}
+                onPress={handleSendCoupon}
+                activeOpacity={0.9}
+              >
+                <View style={styles.selectRecipientContent}>
+                  <View style={styles.selectRecipientIcon}>
+                    <Ionicons name="person-add-outline" size={28} color={PRIMARY_BLUE} />
+                  </View>
+                  <Text style={styles.selectRecipientText}>Select Recipient</Text>
+                  <Text style={styles.selectRecipientSubtext}>
+                    Choose recipient via QR code or phone number
+                  </Text>
+                </View>
+              </TouchableOpacity>
+            )}
 
-            {/* Amount Input */}
-            <View style={styles.amountContainer}>
-              <Text style={styles.label}>
-                {sendBackMode ? 'Amount to Send Back (editable)' : 'Enter Change Amount (max $0.99)'}
-              </Text>
+            {/* Amount Card - REMOVED card background */}
+            <Text style={styles.sectionTitle}>Amount</Text>
+            <View style={styles.amountCard}>
+              <View style={styles.amountHeader}>
+                <Ionicons name="cash-outline" size={20} color={PRIMARY_BLUE} />
+                <Text style={styles.amountLabel}>
+                  {sendBackMode ? 'Amount to Send Back' : 'Enter Change Amount'}
+                </Text>
+              </View>
               <View style={[
                 styles.amountInputContainer,
                 (exceedsBalance() || !isWithinChangeLimit()) && styles.amountInputContainerError
               ]}>
-                <Text style={[
-                  styles.currencySymbol,
-                  (exceedsBalance() || !isWithinChangeLimit()) && styles.currencySymbolError
-                ]}>$</Text>
+                <Text style={styles.dollarSign}>$</Text>
                 <TextInput
                   style={[
                     styles.amountInput,
                     (exceedsBalance() || !isWithinChangeLimit()) && styles.amountInputError
                   ]}
                   placeholder={sendBackMode && originalReceivedAmount ? originalReceivedAmount.toFixed(2) : "0.00"}
-                  placeholderTextColor="rgba(255,255,255,0.6)"
+                  placeholderTextColor={LIGHT_TEXT}
                   value={amount}
                   onChangeText={handleAmountChange}
                   keyboardType="decimal-pad"
-                  selectionColor="#ffffff"
+                  selectionColor={PRIMARY_BLUE}
                   returnKeyType="done"
                   maxLength={4}
-                  editable={true} // Always editable, even in send-back mode
+                  editable={true}
                 />
               </View>
               
-              {/* Balance Status Message */}
               {balanceStatus && (
-                <Text style={[styles.balanceStatus, { color: balanceStatus.color }]}>
-                  {balanceStatus.message}
-                </Text>
+                <View style={[
+                  styles.balanceStatusContainer,
+                  { backgroundColor: `${balanceStatus.color}15` }
+                ]}>
+                  <Ionicons 
+                    name={balanceStatus.type === 'error' ? "warning-outline" : "checkmark-circle-outline"} 
+                    size={16} 
+                    color={balanceStatus.color} 
+                  />
+                  <Text style={[styles.balanceStatus, { color: balanceStatus.color }]}>
+                    {balanceStatus.message}
+                  </Text>
+                </View>
               )}
               
-              {/* Original amount suggestion for send-back mode */}
               {sendBackMode && originalReceivedAmount && !amount && (
-                <Pressable 
-                  onPress={() => setAmount(originalReceivedAmount.toFixed(2))}
+                <TouchableOpacity 
                   style={styles.suggestionButton}
+                  onPress={() => setAmount(originalReceivedAmount.toFixed(2))}
                 >
-                  <Text style={styles.suggestionText}>
-                    Tap to use full amount: ${originalReceivedAmount.toFixed(2)}
-                  </Text>
-                </Pressable>
+                  <View style={styles.suggestionButtonContent}>
+                    <Text style={styles.suggestionText}>
+                      Tap to use full amount: ${originalReceivedAmount.toFixed(2)}
+                    </Text>
+                  </View>
+                </TouchableOpacity>
               )}
             </View>
 
-            {/* Send Coupon Button - Only show if NOT in send-back mode or if no recipient selected */}
-            {!sendBackMode && (
-              <Pressable
-                style={({ pressed }) => [
-                  styles.scanButton,
-                  pressed && styles.scanButtonPressed,
-                  loading && styles.disabledButton,
-                ]}
-                onPress={handleSendCoupon}
-                disabled={loading}
-                android_ripple={{ color: 'rgba(1, 54, 192, 0.1)' }}
-              >
-                <LinearGradient
-                  colors={['#ffffff', '#f8f9fa']}
-                  style={styles.buttonGradient}
-                  start={{ x: 0, y: 0 }}
-                  end={{ x: 1, y: 0 }}
-                >
-                  <Text style={styles.scanButtonText}>
-                    {phoneNumber ? 'Change Recipient' : 'Select Recipient'}
-                  </Text>
-                </LinearGradient>
-              </Pressable>
-            )}
-
             {/* Send Button */}
             {phoneNumber && (
-              <Pressable
-                style={({ pressed }) => [
-                  styles.sendButton,
-                  !isSendEnabled() && styles.sendButtonDisabled,
-                  pressed && isSendEnabled() && styles.sendButtonPressed,
-                ]}
+              <TouchableOpacity 
+                style={styles.sendButton}
                 onPress={handleSend}
                 disabled={!isSendEnabled()}
-                android_ripple={isSendEnabled() ? { color: 'rgba(1, 54, 192, 0.1)' } : undefined}
+                activeOpacity={0.8}
               >
                 <LinearGradient
                   colors={getSendButtonColors()}
-                  style={styles.buttonGradient}
+                  style={styles.sendButtonGradient}
                   start={{ x: 0, y: 0 }}
-                  end={{ x: 1, y: 0 }}
+                  end={{ x: 1, y: 1 }}
                 >
                   {loading ? (
-                    <ActivityIndicator color="#ffffff" />
+                    <ActivityIndicator color={WHITE} />
                   ) : (
-                    <Text style={[
-                      styles.sendButtonText,
-                      !isSendEnabled() && styles.disabledButtonText
-                    ]}>
-                      {getSendButtonText()}
-                    </Text>
+                    <>
+                      <Ionicons 
+                        name={sendBackMode ? "refresh-outline" : "send-outline"} 
+                        size={24} 
+                        color={WHITE} 
+                      />
+                      <Text style={styles.sendButtonText}>
+                        {getSendButtonText()}
+                      </Text>
+                    </>
                   )}
                 </LinearGradient>
-              </Pressable>
+              </TouchableOpacity>
             )}
 
-            {/* In send-back mode, show option to switch to regular mode */}
+            {/* Switch Mode Button */}
             {sendBackMode && (
-              <Pressable
+              <TouchableOpacity
                 style={styles.switchModeButton}
                 onPress={() => {
                   setSendBackMode(false);
@@ -1003,41 +1011,80 @@ const MyChangeXScreen = () => {
                   setOriginalReceivedAmount(null);
                 }}
               >
-                <Text style={styles.switchModeButtonText}>Switch to Regular Send Mode</Text>
-              </Pressable>
+                <View style={styles.switchModeButtonContent}>
+                  <Ionicons name="swap-horizontal-outline" size={20} color={PRIMARY_BLUE} />
+                  <Text style={styles.switchModeButtonText}>Switch to Regular Send Mode</Text>
+                </View>
+              </TouchableOpacity>
             )}
 
-            {/* Coupon Rules Info */}
-            <View style={styles.rulesContainer}>
-              <Text style={styles.rulesTitle}>Coupon Rules:</Text>
-              <Text style={styles.rulesText}>• Amount must be less than $1.00</Text>
-              <Text style={styles.rulesText}>• First-time coupon to any user is allowed</Text>
-              <Text style={styles.rulesText}>• Received coupons can be sent back to original sender</Text>
-              <Text style={styles.rulesText}>• You can send back any portion of a received coupon</Text>
-            </View>
+            {/* Footer Spacer */}
+            <View style={styles.footerSpacer} />
           </View>
         </ScrollView>
 
-        {/* Modal for Recipient Options - Only show if not in send-back mode */}
+        {/* Recipient Options Modal - Matches HomeScreen modal style */}
         {!sendBackMode && (
           <Modal
             visible={showRecipientModal}
             transparent={true}
-            animationType="fade"
+            animationType="slide"
             onRequestClose={() => setShowRecipientModal(false)}
           >
             <View style={styles.modalOverlay}>
+              <Pressable style={styles.modalBackdrop} onPress={() => setShowRecipientModal(false)} />
               <View style={styles.modalContent}>
-                <Text style={styles.modalTitle}>Add Recipient</Text>
-                <Pressable style={styles.modalButton} onPress={handleScanQR}>
-                  <Text style={styles.modalButtonText}>Scan QR Code</Text>
+                <View style={styles.modalHeader}>
+                  <Text style={styles.modalTitle}>Add Recipient</Text>
+                  <TouchableOpacity onPress={() => setShowRecipientModal(false)}>
+                    <Ionicons name="close" size={24} color={DARK_TEXT} />
+                  </TouchableOpacity>
+                </View>
+                
+                <Pressable
+                  style={({ pressed }) => [
+                    styles.platformItem,
+                    { backgroundColor: pressed ? "#f5f5f5" : WHITE },
+                  ]}
+                  onPress={handleScanQR}
+                >
+                  <View style={styles.platformIconContainer}>
+                    <Ionicons name="qr-code-outline" size={28} color={PRIMARY_BLUE} />
+                  </View>
+                  <View style={styles.platformInfo}>
+                    <Text style={styles.platformName}>Scan QR Code</Text>
+                    <Text style={styles.platformDescription}>
+                      Scan recipient's coupon QR code
+                    </Text>
+                  </View>
+                  <Ionicons name="chevron-forward" size={20} color="#666" />
                 </Pressable>
-                <Pressable style={styles.modalButton} onPress={handlePhoneOption}>
-                  <Text style={styles.modalButtonText}>Enter Phone Number</Text>
+
+                <Pressable
+                  style={({ pressed }) => [
+                    styles.platformItem,
+                    { backgroundColor: pressed ? "#f5f5f5" : WHITE },
+                  ]}
+                  onPress={handlePhoneOption}
+                >
+                  <View style={styles.platformIconContainer}>
+                    <Ionicons name="call-outline" size={28} color={PRIMARY_BLUE} />
+                  </View>
+                  <View style={styles.platformInfo}>
+                    <Text style={styles.platformName}>Enter Phone Number</Text>
+                    <Text style={styles.platformDescription}>
+                      Enter recipient's phone number manually
+                    </Text>
+                  </View>
+                  <Ionicons name="chevron-forward" size={20} color="#666" />
                 </Pressable>
-                <Pressable onPress={() => setShowRecipientModal(false)}>
-                  <Text style={styles.modalCancel}>Cancel</Text>
-                </Pressable>
+
+                <TouchableOpacity
+                  style={styles.modalCloseButton}
+                  onPress={() => setShowRecipientModal(false)}
+                >
+                  <Text style={styles.modalCloseText}>Cancel</Text>
+                </TouchableOpacity>
               </View>
             </View>
           </Modal>
@@ -1054,44 +1101,57 @@ const MyChangeXScreen = () => {
             behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
             style={styles.modalOverlay}
           >
-            <View style={styles.phoneFormModalContent}>
-              <Text style={styles.modalTitle}>Enter Recipient Phone Number</Text>
+            <Pressable style={styles.modalBackdrop} onPress={() => setShowPhoneFormModal(false)} />
+            <View style={styles.modalContent}>
+              <View style={styles.modalHeader}>
+                <Text style={styles.modalTitle}>Enter Recipient Phone</Text>
+                {/* REMOVED X button from header */}
+              </View>
               
+              <Text style={styles.inputLabel}>Phone Number</Text>
               <TextInput
-                style={styles.phoneFormInput}
-                placeholder="Enter phone number"
-                placeholderTextColor="rgba(255,255,255,0.6)"
+                style={styles.textInput}
+                placeholder="e.g., 0771234567"
+                placeholderTextColor="#999"
                 value={phoneNumber}
                 onChangeText={setPhoneNumber}
                 keyboardType="phone-pad"
-                selectionColor="#ffffff"
+                selectionColor={PRIMARY_BLUE}
                 autoFocus={true}
               />
               
-              <View style={styles.phoneFormButtons}>
-                <Pressable 
-                  style={styles.phoneFormCancelButton}
+              <Text style={styles.inputHint}>
+                Enter recipient's Zimbabwean mobile number
+              </Text>
+              
+              <View style={styles.modalButtons}>
+                <TouchableOpacity 
+                  style={styles.modalButtonCancel}
                   onPress={() => setShowPhoneFormModal(false)}
                 >
-                  <Text style={styles.phoneFormCancelText}>Cancel</Text>
-                </Pressable>
+                  <Text style={styles.modalButtonTextCancel}>Cancel</Text>
+                </TouchableOpacity>
                 
-                <Pressable 
-                  style={[
-                    styles.phoneFormSubmitButton,
-                    !phoneNumber && styles.disabledButton
-                  ]}
+                <TouchableOpacity 
+                  style={[styles.modalButtonConfirm, !phoneNumber && styles.disabledButton]}
                   onPress={handlePhoneFormSubmit}
                   disabled={!phoneNumber}
                 >
-                  <Text style={styles.phoneFormSubmitText}>Submit</Text>
-                </Pressable>
+                  <LinearGradient
+                    colors={[PRIMARY_BLUE, PRIMARY_BLUE]}
+                    style={styles.modalButtonGradient}
+                    start={{ x: 0, y: 0 }}
+                    end={{ x: 1, y: 1 }}
+                  >
+                    <Text style={styles.modalButtonTextConfirm}>Submit</Text>
+                  </LinearGradient>
+                </TouchableOpacity>
               </View>
             </View>
           </KeyboardAvoidingView>
         </Modal>
 
-        {/* Camera Modal for QR Scanning */}
+        {/* Camera Modal */}
         <Modal visible={showCamera} animationType="slide">
           <View style={styles.cameraContainer}>
             {permission?.granted ? (
@@ -1109,395 +1169,419 @@ const MyChangeXScreen = () => {
               />
             ) : (
               <View style={styles.errorContainer}>
+                <Ionicons name="camera-off-outline" size={64} color={PRIMARY_BLUE} />
                 <Text style={styles.errorText}>
-                  {cameraError || 'Camera permission required. Please allow camera access.'}
+                  {cameraError || 'Camera permission required'}
                 </Text>
-                <Pressable
+                <TouchableOpacity
                   style={styles.permissionButton}
                   onPress={requestCameraAccess}
                 >
-                  <Text style={styles.permissionButtonText}>Grant Permission</Text>
-                </Pressable>
+                  <LinearGradient
+                    colors={[PRIMARY_BLUE, PRIMARY_BLUE]}
+                    style={styles.permissionButtonGradient}
+                    start={{ x: 0, y: 0 }}
+                    end={{ x: 1, y: 1 }}
+                  >
+                    <Text style={styles.permissionButtonText}>Grant Permission</Text>
+                  </LinearGradient>
+                </TouchableOpacity>
               </View>
             )}
-            <Pressable
+            <TouchableOpacity
               style={styles.closeCameraButton}
               onPress={() => {
                 setShowCamera(false);
                 isScanning.current = false;
               }}
             >
-              <Text style={styles.closeCameraText}>Close</Text>
-            </Pressable>
+              <LinearGradient
+                colors={[ERROR_RED, ERROR_RED]}
+                style={styles.closeCameraButtonGradient}
+                start={{ x: 0, y: 0 }}
+                end={{ x: 1, y: 1 }}
+              >
+                <Ionicons name="close" size={24} color={WHITE} />
+                <Text style={styles.closeCameraText}>Close</Text>
+              </LinearGradient>
+            </TouchableOpacity>
           </View>
         </Modal>
 
-        {/* Custom Message Modal */}
+        {/* Message Modal */}
         <MessageModal
           visible={messageModal.visible}
           title={messageModal.title}
           message={messageModal.message}
+          type={messageModal.type}
           onClose={handleMessageModalClose}
         />
-
       </SafeAreaView>
-    </LinearGradient>
+    </View>
   );
 };
 
 const styles = StyleSheet.create({
-  infoContainer: {
-    backgroundColor: 'rgba(255, 255, 255, 0.1)',
-    padding: 12,
-    borderRadius: 8,
-    marginBottom: 16,
+  background: { flex: 1, backgroundColor: BACKGROUND_COLOR },
+  safeArea: {
+    flex: 1,
+    paddingTop: Platform.OS === 'android' ? StatusBar.currentHeight : 0,
+    backgroundColor: BACKGROUND_COLOR,
+  },
+  scrollContent: { flexGrow: 1, paddingBottom: 30 },
+  mainContent: { flex: 1, paddingHorizontal: 20, backgroundColor: BACKGROUND_COLOR },
+  
+  // Header - Matches HomeScreen header
+  header: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingHorizontal: 20,
+    paddingVertical: 15,
+    marginBottom: 5,
+    backgroundColor: BACKGROUND_COLOR,
+  },
+  headerLeft: {
+    flexDirection: 'row',
     alignItems: 'center',
   },
-  infoText: {
-    color: 'rgba(255, 255, 255, 0.9)',
+  backButton: {
+    padding: 8,
+    marginRight: 8,
+  },
+  headerTitle: {
+    color: DARK_TEXT,
+    fontSize: 22,
+    fontWeight: '700',
+    marginLeft: 10,
+  },
+  infoButton: {
+    padding: 8,
+  },
+  
+  // Card - Matches HomeScreen card
+  card: {
+    backgroundColor: CARD_BG,
+    borderRadius: 16,
+    padding: 20,
+    marginBottom: 16,
+  },
+  
+  // Section Title
+  sectionTitle: {
+    color: DARK_TEXT,
+    fontSize: 18,
+    fontWeight: '600',
+    marginBottom: 12,
+    marginTop: 8,
+  },
+  
+  // Recipient Card
+  recipientCard: {},
+  recipientHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: 12,
+    gap: 8,
+  },
+  recipientLabel: {
+    color: LIGHT_TEXT,
     fontSize: 14,
-    textAlign: 'center',
-    fontStyle: 'italic',
+    fontWeight: '500',
+  },
+  recipientInfo: {
+    color: DARK_TEXT,
+    fontSize: 18,
+    fontWeight: '600',
+    marginBottom: 12,
   },
   sendBackNotice: {
-    color: '#4CAF50',
+    color: SUCCESS_GREEN,
     fontSize: 12,
     fontStyle: 'italic',
     marginTop: 8,
   },
-  rulesContainer: {
-    backgroundColor: 'rgba(255, 255, 255, 0.1)',
-    padding: 16,
-    borderRadius: 12,
-    marginTop: 20,
-    marginBottom: 20,
-  },
-  rulesTitle: {
-    color: '#ffffff',
-    fontSize: 16,
-    fontWeight: '600',
-    marginBottom: 10,
-    textAlign: 'center',
-  },
-  rulesText: {
-    color: 'rgba(255, 255, 255, 0.8)',
-    fontSize: 13,
-    marginBottom: 6,
-    paddingLeft: 10,
-  },
-  switchModeButton: {
-    backgroundColor: 'rgba(255, 167, 38, 0.2)',
-    padding: 12,
-    borderRadius: 8,
-    alignItems: 'center',
-    marginTop: 8,
-    marginBottom: 16,
-    borderWidth: 1,
-    borderColor: '#FFA726',
-  },
-  switchModeButtonText: {
-    color: '#FFA726',
-    fontSize: 14,
-    fontWeight: '600',
-  },
-  suggestionButton: {
-    backgroundColor: 'rgba(255, 167, 38, 0.2)',
-    padding: 10,
-    borderRadius: 8,
-    alignItems: 'center',
-    marginTop: 12,
-    borderWidth: 1,
-    borderColor: '#FFA726',
-  },
-  suggestionText: {
-    color: '#FFA726',
-    fontSize: 14,
-    fontWeight: '500',
-  },
-  safeArea: {
-    flex: 1,
-    backgroundColor: 'transparent',
-  },
-  background: {
-    flex: 1,
-  },
-  scrollContainer: {
-    flexGrow: 1,
-  },
-  container: {
-    flex: 1,
-    paddingHorizontal: 24,
-    paddingTop: 24,
-    paddingBottom: 40,
-  },
-  header: {
-    fontSize: 28,
-    fontWeight: '700',
-    color: '#ffffff',
-    textAlign: 'center',
-    marginBottom: 32,
-    fontFamily: Platform.select({ ios: 'System', android: 'Roboto' }),
-    letterSpacing: 0.5,
-  },
-  balanceContainer: {
-    alignItems: 'center',
-    marginBottom: 24,
-    backgroundColor: 'rgba(255, 255, 255, 0.1)',
-    padding: 16,
-    borderRadius: 12,
-  },
-  balanceLabel: {
-    fontSize: 16,
-    color: 'rgba(255,255,255,0.8)',
-    marginBottom: 8,
-  },
-  balanceAmount: {
-    fontSize: 32,
-    fontWeight: 'bold',
-    color: '#ffffff',
-  },
-  recipientContainer: {
-    backgroundColor: 'rgba(255, 255, 255, 0.1)',
-    padding: 16,
-    borderRadius: 12,
-    marginBottom: 24,
-    alignItems: 'center',
-  },
-  recipientLabel: {
-    fontSize: 16,
-    color: 'rgba(255,255,255,0.8)',
-    marginBottom: 8,
-  },
-  recipientInfo: {
-    fontSize: 18,
-    color: '#ffffff',
-    fontWeight: '600',
-    marginBottom: 12,
-    textAlign: 'center',
-  },
   changeRecipientButton: {
-    backgroundColor: 'rgba(255, 255, 255, 0.2)',
+    backgroundColor: LIGHT_BLUE,
     paddingHorizontal: 16,
-    paddingVertical: 8,
-    borderRadius: 20,
+    paddingVertical: 10,
+    borderRadius: 12,
+    alignSelf: 'flex-start',
   },
   changeRecipientText: {
-    color: '#ffffff',
+    color: PRIMARY_BLUE,
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  
+  // Select Recipient Card
+  selectRecipientCard: {},
+  selectRecipientContent: {
+    alignItems: 'center',
+    padding: 16,
+  },
+  selectRecipientIcon: {
+    width: 56,
+    height: 56,
+    borderRadius: 28,
+    backgroundColor: LIGHT_BLUE,
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginBottom: 12,
+  },
+  selectRecipientText: {
+    color: DARK_TEXT,
+    fontSize: 18,
+    fontWeight: '600',
+    marginBottom: 4,
+  },
+  selectRecipientSubtext: {
+    color: LIGHT_TEXT,
+    fontSize: 14,
+    textAlign: 'center',
+  },
+  
+  // Amount Card - REMOVED card background, ADDED outline to input
+  amountCard: {
+    marginBottom: 16,
+  },
+  amountHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: 16,
+    gap: 8,
+  },
+  amountLabel: {
+    color: LIGHT_TEXT,
     fontSize: 14,
     fontWeight: '500',
-  },
-  amountContainer: {
-    marginBottom: 24,
-  },
-  label: {
-    fontSize: 16,
-    color: 'rgba(255,255,255,0.8)',
-    marginBottom: 12,
-    fontFamily: Platform.select({ ios: 'System', android: 'Roboto' }),
   },
   amountInputContainer: {
     flexDirection: 'row',
     alignItems: 'center',
-    borderBottomWidth: 1,
-    borderBottomColor: 'rgba(255,255,255,0.5)',
-    paddingBottom: 12,
+    backgroundColor: 'transparent',
+    borderRadius: 12,
+    marginBottom: 16,
+    borderWidth: 1,
+    borderColor: CARD_BORDER,
   },
   amountInputContainerError: {
-    borderBottomColor: '#FF6B6B',
+    borderColor: ERROR_RED,
   },
-  currencySymbol: {
-    fontSize: 28,
-    color: '#ffffff',
-    marginRight: 12,
-    fontFamily: Platform.select({ ios: 'System', android: 'Roboto' }),
-  },
-  currencySymbolError: {
-    color: '#FF6B6B',
+  dollarSign: {
+    fontSize: 24,
+    paddingLeft: 16,
+    paddingRight: 8,
+    color: LIGHT_TEXT,
+    fontWeight: '600',
   },
   amountInput: {
     flex: 1,
-    fontSize: 28,
-    color: '#ffffff',
-    paddingVertical: 0,
-    fontFamily: Platform.select({ ios: 'System', android: 'Roboto' }),
-    includeFontPadding: false,
+    padding: 16,
+    fontSize: 24,
+    color: LIGHT_TEXT,
+    fontWeight: '600',
+    backgroundColor: 'transparent',
   },
   amountInputError: {
-    color: '#FF6B6B',
+    color: ERROR_RED,
+  },
+  balanceStatusContainer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    padding: 12,
+    borderRadius: 8,
+    gap: 8,
   },
   balanceStatus: {
     fontSize: 14,
-    marginTop: 8,
     fontWeight: '500',
-    textAlign: 'center',
   },
-  scanButton: {
+  suggestionButton: {
+    marginTop: 12,
+    borderRadius: 12,
+    overflow: 'hidden',
+  },
+  suggestionButtonContent: {
+    paddingVertical: 12,
+    borderRadius: 12,
+    alignItems: 'center',
+    backgroundColor: 'rgba(255, 167, 38, 0.1)',
+  },
+  suggestionText: {
+    color: '#FFA726',
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  
+  // Send Button
+  sendButton: {
+    borderRadius: 16,
+    overflow: 'hidden',
+    marginTop: 8,
+    marginBottom: 16,
+    shadowColor: PRIMARY_BLUE,
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.3,
+    shadowRadius: 8,
+    elevation: 8,
+  },
+  sendButtonGradient: {
+    paddingVertical: 18,
+    borderRadius: 16,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 12,
+  },
+  sendButtonText: {
+    color: WHITE,
+    fontSize: 18,
+    fontWeight: '700',
+  },
+  
+  // Switch Mode Button
+  switchModeButton: {
     borderRadius: 12,
     overflow: 'hidden',
     marginBottom: 16,
-    ...Platform.select({
-      ios: {
-        shadowColor: '#000',
-        shadowOffset: { width: 0, height: 2 },
-        shadowOpacity: 0.2,
-        shadowRadius: 4,
-      },
-      android: {
-        elevation: 3,
-      },
-    }),
   },
-  sendButton: {
+  switchModeButtonContent: {
+    paddingVertical: 16,
+    borderRadius: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    backgroundColor: LIGHT_BLUE,
+  },
+  switchModeButtonText: {
+    color: PRIMARY_BLUE,
+    fontSize: 16,
+    fontWeight: '600',
+  },
+  
+  // Footer Spacer
+  footerSpacer: {
+    height: 20,
+  },
+  
+  // Modals
+  modalOverlay: { flex: 1, justifyContent: 'flex-end' },
+  modalBackdrop: {
+    ...StyleSheet.absoluteFillObject,
+    backgroundColor: 'rgba(0, 0, 0, 0.6)',
+  },
+  modalContent: {
+    backgroundColor: WHITE,
+    borderTopLeftRadius: 30,
+    borderTopRightRadius: 30,
+    paddingHorizontal: 24,
+    paddingTop: 24,
+    paddingBottom: Platform.OS === 'ios' ? 40 : 24,
+    maxHeight: height * 0.8,
+  },
+  modalHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 24,
+  },
+  modalTitle: { fontSize: 22, fontWeight: '700', color: DARK_TEXT },
+  
+  // Platform/Recipient Item - REMOVED icon background
+  platformItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 16,
+    paddingHorizontal: 12,
+    borderRadius: 16,
+    marginVertical: 6,
+  },
+  platformIconContainer: {
+    width: 52,
+    height: 52,
+    borderRadius: 16,
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginRight: 16,
+  },
+  platformInfo: { flex: 1 },
+  platformName: {
+    fontSize: 16,
+    fontWeight: '600',
+    color: DARK_TEXT,
+    marginBottom: 4,
+  },
+  platformDescription: { fontSize: 13, color: LIGHT_TEXT, fontWeight: '400' },
+  modalCloseButton: {
+    marginTop: 20,
+    padding: 16,
+    borderRadius: 12,
+    alignItems: 'center',
+  },
+  modalCloseText: { color: LIGHT_TEXT, fontSize: 16, fontWeight: '600' },
+  
+  // Phone Form Modal - UPDATED STYLES
+  inputLabel: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: DARK_TEXT,
+    marginBottom: 12,
+    marginTop: 16,
+  },
+  textInput: {
+    borderRadius: 12,
+    padding: 16,
+    fontSize: 16,
+    backgroundColor: 'transparent', // REMOVED background color
+    borderWidth: 1,
+    borderColor: CARD_BORDER,
+  },
+  inputHint: {
+    fontSize: 12,
+    color: LIGHT_TEXT,
+    marginTop: 8,
+    marginBottom: 20,
+    marginLeft: 4,
+    lineHeight: 16,
+  },
+  modalButtons: {
+    flexDirection: 'row',
+    gap: 12,
+    marginTop: 24,
+  },
+  modalButtonCancel: {
+    flex: 1,
+    paddingVertical: 16,
+    borderRadius: 12,
+    alignItems: 'center',
+  },
+  modalButtonConfirm: {
+    flex: 1,
     borderRadius: 12,
     overflow: 'hidden',
-    marginBottom: 24,
-    ...Platform.select({
-      ios: {
-        shadowColor: '#000',
-        shadowOffset: { width: 0, height: 2 },
-        shadowOpacity: 0.2,
-        shadowRadius: 4,
-      },
-      android: {
-        elevation: 3,
-      },
-    }),
   },
-  sendButtonDisabled: {
-    opacity: 0.5,
-    ...Platform.select({
-      ios: {
-        shadowColor: '#000',
-        shadowOffset: { width: 0, height: 1 },
-        shadowOpacity: 0.1,
-        shadowRadius: 2,
-      },
-      android: {
-        elevation: 1,
-      },
-    }),
+  modalButtonGradient: {
+    paddingVertical: 16,
+    borderRadius: 12,
+    alignItems: 'center',
   },
-  scanButtonPressed: {
-    opacity: 0.9,
+  modalButtonTextCancel: {
+    color: DARK_TEXT,
+    fontSize: 16,
+    fontWeight: '600',
   },
-  sendButtonPressed: {
-    opacity: 0.9,
+  modalButtonTextConfirm: {
+    color: WHITE,
+    fontSize: 16,
+    fontWeight: '600',
   },
   disabledButton: {
     opacity: 0.6,
   },
-  buttonGradient: {
-    paddingVertical: 16,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  scanButtonText: {
-    color: '#0136c0',
-    fontSize: 17,
-    fontWeight: '600',
-    fontFamily: Platform.select({ ios: 'System', android: 'Roboto' }),
-  },
-  sendButtonText: {
-    color: '#ffffff',
-    fontSize: 17,
-    fontWeight: '600',
-    fontFamily: Platform.select({ ios: 'System', android: 'Roboto' }),
-  },
-  disabledButtonText: {
-    color: '#888888',
-  },
-  modalOverlay: {
-    flex: 1,
-    backgroundColor: 'rgba(0, 0, 0, 0.5)',
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  modalContent: {
-    backgroundColor: '#0136c0',
-    padding: 20,
-    borderRadius: 10,
-    width: '80%',
-    alignItems: 'center',
-  },
-  phoneFormModalContent: {
-    backgroundColor: '#0136c0',
-    padding: 20,
-    borderRadius: 10,
-    width: '90%',
-    alignItems: 'center',
-  },
-  modalTitle: {
-    fontSize: 18,
-    fontWeight: 'bold',
-    color: '#ffffff',
-    marginBottom: 20,
-    textAlign: 'center',
-  },
-  modalMessage: {
-    fontSize: 16,
-    color: '#ffffff',
-    marginBottom: 20,
-    textAlign: 'center',
-  },
-  modalButton: {
-    backgroundColor: '#ffffff',
-    padding: 15,
-    borderRadius: 10,
-    width: '100%',
-    alignItems: 'center',
-    marginBottom: 10,
-  },
-  modalButtonText: {
-    color: '#0136c0',
-    fontSize: 16,
-    fontWeight: 'bold',
-  },
-  modalCancel: {
-    color: 'rgba(255,255,255,0.8)',
-    fontSize: 16,
-    marginTop: 10,
-  },
-  phoneFormInput: {
-    backgroundColor: 'rgba(255, 255, 255, 0.2)',
-    padding: 15,
-    borderRadius: 10,
-    fontSize: 16,
-    color: '#ffffff',
-    borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.3)',
-    width: '100%',
-    marginBottom: 20,
-  },
-  phoneFormButtons: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    width: '100%',
-    gap: 10,
-  },
-  phoneFormCancelButton: {
-    flex: 1,
-    backgroundColor: 'rgba(255, 255, 255, 0.2)',
-    padding: 15,
-    borderRadius: 10,
-    alignItems: 'center',
-  },
-  phoneFormCancelText: {
-    color: '#ffffff',
-    fontSize: 16,
-    fontWeight: 'bold',
-  },
-  phoneFormSubmitButton: {
-    flex: 1,
-    backgroundColor: '#ffffff',
-    padding: 15,
-    borderRadius: 10,
-    alignItems: 'center',
-  },
-  phoneFormSubmitText: {
-    color: '#0136c0',
-    fontSize: 16,
-    fontWeight: 'bold',
-  },
+  
+  // Camera Modal
   cameraContainer: {
     flex: 1,
     backgroundColor: '#000000',
@@ -1505,41 +1589,99 @@ const styles = StyleSheet.create({
   camera: {
     flex: 1,
   },
-  closeCameraButton: {
-    position: 'absolute',
-    bottom: 50,
-    alignSelf: 'center',
-    backgroundColor: '#ffffff',
-    padding: 15,
-    borderRadius: 10,
-  },
-  closeCameraText: {
-    color: '#0136c0',
-    fontSize: 16,
-    fontWeight: 'bold',
-  },
   errorContainer: {
     flex: 1,
     justifyContent: 'center',
     alignItems: 'center',
-    backgroundColor: '#000000',
+    backgroundColor: WHITE,
     padding: 20,
   },
   errorText: {
-    color: '#ffffff',
+    color: DARK_TEXT,
     fontSize: 18,
     textAlign: 'center',
-    marginBottom: 20,
+    marginTop: 16,
+    marginBottom: 24,
   },
   permissionButton: {
-    backgroundColor: '#ffffff',
-    padding: 15,
-    borderRadius: 10,
+    borderRadius: 12,
+    overflow: 'hidden',
+    width: '80%',
+  },
+  permissionButtonGradient: {
+    paddingVertical: 16,
+    borderRadius: 12,
+    alignItems: 'center',
   },
   permissionButtonText: {
-    color: '#0136c0',
+    color: WHITE,
     fontSize: 16,
-    fontWeight: 'bold',
+    fontWeight: '600',
+  },
+  closeCameraButton: {
+    position: 'absolute',
+    bottom: 40,
+    alignSelf: 'center',
+    borderRadius: 12,
+    overflow: 'hidden',
+  },
+  closeCameraButtonGradient: {
+    paddingHorizontal: 24,
+    paddingVertical: 12,
+    borderRadius: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  closeCameraText: {
+    color: WHITE,
+    fontSize: 16,
+    fontWeight: '600',
+  },
+  
+  // Message Modal
+  messageModalContent: {
+    backgroundColor: WHITE,
+    borderRadius: 20,
+    padding: 24,
+    margin: 20,
+    maxWidth: 400,
+    alignSelf: 'center',
+  },
+  messageModalHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 16,
+  },
+  messageModalTitleContainer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    flex: 1,
+  },
+  messageModalTitle: {
+    fontSize: 18,
+    fontWeight: '700',
+    color: DARK_TEXT,
+    flex: 1,
+  },
+  messageModalMessage: {
+    fontSize: 16,
+    color: LIGHT_TEXT,
+    marginBottom: 24,
+    textAlign: 'center',
+    lineHeight: 22,
+  },
+  messageModalButton: {
+    padding: 16,
+    borderRadius: 12,
+    alignItems: 'center',
+  },
+  messageModalButtonText: {
+    color: PRIMARY_BLUE,
+    fontSize: 16,
+    fontWeight: '600',
   },
 });
 
