@@ -703,29 +703,7 @@ const HomeScreen = ({
           </View>
           <Ionicons name="chevron-forward" size={20} color="#666" />
         </Pressable>
-        {/* PayNow - Fifth */}
-        <Pressable
-          style={({ pressed }) => [
-            styles.platformItem,
-            { backgroundColor: pressed ? "#f5f5f5" : WHITE },
-          ]}
-          onPress={() => handlePlatformSelect("paynow")}
-        >
-          <View style={styles.platformIconContainer}>
-            <Image
-              source={paynowLogo}
-              style={styles.platformImage}
-              resizeMode="contain"
-            />
-          </View>
-          <View style={styles.platformInfo}>
-            <Text style={styles.platformName}>PayNow</Text>
-            <Text style={styles.platformDescription}>
-              Send via PayNow wallet
-            </Text>
-          </View>
-          <Ionicons name="chevron-forward" size={20} color="#666" />
-        </Pressable>
+    
         <TouchableOpacity
           style={styles.modalCloseButton}
           onPress={closeSendModal}
